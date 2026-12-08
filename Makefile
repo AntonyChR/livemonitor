@@ -1,6 +1,6 @@
 .PHONY: all build run test test-race vet clean
 
-COMMIT_HASH := $(shell git log --oneline | head -n 1 | awk '{print $$1}')
+COMMIT_HASH := $(shell git rev-parse --short HEAD)
 
 BINARY_NAME=bin/livemonitor
 
