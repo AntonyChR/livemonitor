@@ -159,7 +159,7 @@ func (m *UserMonitor) PollOnce(ctx context.Context) {
 
 		// set default live state: unknown
 		m.status.LastQueryError = err.Error()
-		m.status.LiveState = domain.LiveStateUnknown
+		m.status.LiveState = domain.LiveStateOffline
 		m.status.RoomID = ""
 		m.lastRoomID = ""
 

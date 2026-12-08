@@ -381,6 +381,16 @@ func (a *App) settingsTab(c *ui.Context, t *ui.Theme) {
 		ui.Column(c).FillWidth().Gap(14).Padding(0, 0, 4, 0).Children(func() {
 			ui.Text(c, "CONFIGURACIÓN").FontSize(14).Bold()
 
+
+			a.section(c, t, "Ventana",
+				"Comportamiento al cerrar la ventana principal.", func() {
+					ui.Checkbox(c.Key("minimize-to-tray"), &a.minimizeToTray, "Minimizar al cerrar").
+						Disabled(a.savingSettings).
+						OnChange(a.saveMinimizeToTray)
+					ui.Text(c, "Si está marcada, la aplicación sigue ejecutándose en la bandeja del sistema. Desde allí puede abrirse de nuevo o cerrarse definitivamente.").
+						FontSize(12).TextColor(t.TextMuted)
+				})
+
 			a.section(c, t, "Carpeta de grabaciones",
 				"Los nuevos vídeos se guardarán en esta ruta.", func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -454,15 +464,6 @@ func (a *App) settingsTab(c *ui.Context, t *ui.Theme) {
 						}
 						save.OnClick(a.saveRetrySettings)
 					})
-				})
-
-			a.section(c, t, "Ventana",
-				"Comportamiento al cerrar la ventana principal.", func() {
-					ui.Checkbox(c.Key("minimize-to-tray"), &a.minimizeToTray, "Minimizar al cerrar").
-						Disabled(a.savingSettings).
-						OnChange(a.saveMinimizeToTray)
-					ui.Text(c, "Si está marcada, la aplicación sigue ejecutándose en la bandeja del sistema. Desde allí puede abrirse de nuevo o cerrarse definitivamente.").
-						FontSize(12).TextColor(t.TextMuted)
 				})
 		})
 	})

@@ -82,7 +82,7 @@ func (l *EventLogger) handle(ev app.Event) {
 			"reason", e.Reason,
 		)
 	case app.MonitorErrorEvent:
-		l.logger.Warn("Error de consulta de monitor crítico",
+		l.logger.Warn("Error de monitor",
 		"alias", e.Alias,
 		"error", e.Error())
 	}

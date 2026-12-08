@@ -27,14 +27,6 @@ type douyinClient struct {
 	timeout    time.Duration
 }
 
-
-const (
-	DouyinBasicErr = 1 // invalid user, no data about user
-	DouyinCriticalErr = 2 // tcp conn, invalid url
-)
-
-
-
 // ClientOption configures the Douyin client.
 type ClientOption func(*douyinClient)
 

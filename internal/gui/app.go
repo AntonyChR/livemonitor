@@ -62,10 +62,10 @@ func Run(ctx context.Context, service app.Service) error {
 			Width:           1024,
 			Height:          600,
 			MinWidth:        1024,
-			MaxWidth:        1024,
 			MinHeight:       600,
-			MaxHeight:       600,
-			DisableResize:   true,
+			//MaxWidth:        1024,
+			//MaxHeight:       600,
+			//DisableResize:   true,
 			BackgroundColor: "#000000",
 			Content:         ui.View(a.view),
 		})
