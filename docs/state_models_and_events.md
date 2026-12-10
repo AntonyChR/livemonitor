@@ -17,18 +17,22 @@ Representa la situación completa de un usuario monitorizado:
 
 | Campo | Tipo | Descripción |
 |---|---|---|
-| `ID` | `string` | Identificador único numérico del usuario en Douyin. |
-| `Alias` | `string` | Nombre legible asignado en `user_list.txt`. |
+| `Platform` | `string` | Identificador de la plataforma (`"douyin"`, etc.). |
+| `ID` | `string` | Identificador del usuario dentro de su plataforma. |
+| `Alias` | `string` | Nombre legible asignado en `users.toml`. |
 | `LiveState` | `LiveState` | Estado en directo: `"unknown"`, `"offline"`, `"live"`. |
-| `RoomID` | `string` | Identificador de sala del directo activo (vacío si offline). |
 | `LastQuerySuccess` | `*time.Time` | Fecha/hora de la última consulta exitosa a la plataforma. |
 | `LastQueryError` | `string` | Mensaje del último error de consulta (vacío si exitoso). |
 | `AutoRecordEnabled` | `bool` | Preferencia de grabación automática para este usuario. |
 | `RecordingState` | `RecordingState` | Estado del grabador: `"idle"`, `"starting"`, `"recording"`, `"stopping"`, `"failed"`. |
 | `ActiveSessionID` | `string` | ID de la sesión de grabación actualmente vinculada. |
+| `AvailableQualities` | `[]string` | Calidades que ofrece la plataforma para el usuario. |
+| `SelectedQuality` | `string` | Calidad elegida para la próxima grabación. |
 
 > [!IMPORTANT]
-> **Preservación del estado ante errores**: Si una consulta a la API de Douyin falla por problemas de red o tiempo de espera, `LiveState` **no** cambia a `"offline"`. Se conserva el último estado conocido y se registra el error en `LastQueryError`.
+> **Identidad compuesta**: `domain.UserKey{Platform, ID}` es la clave única del sistema. Un mismo `ID` puede existir en varias plataformas.
+>
+> **Preservación del estado ante errores**: Si una consulta a la API de la plataforma falla por problemas de red o tiempo de espera, `LiveState` **no** cambia a `"offline"`. Se conserva el último estado conocido y se registra el error en `LastQueryError`.
 
 ---
 
@@ -94,12 +98,12 @@ type Event interface {
 
 | EventType | Estructura Go | Momento de Emisión |
 |---|---|---|
-| `user_status_changed` | `UserStatusChangedEvent` | Cambio en el estado de streaming (`offline` <-> `live`), cambio de alias, de preferencia o de sala. |
+| `user_status_changed` | `UserStatusChangedEvent` | Cambio en el estado de streaming (`offline` <-> `live`), cambio de alias o de preferencia. |
 | `recording_started` | `RecordingStartedEvent` | Primer reporte de avance multimedia (`out_time_us`) confirmado por FFmpeg. |
 | `recording_stopping` | `RecordingStoppingEvent` | Comienzo de la detención ordenada de una sesión de grabación. |
 | `recording_stopped` | `RecordingStoppedEvent` | Sesión de grabación finalizada con éxito y archivo MP4 completado. |
 | `recording_failed` | `RecordingFailedEvent` | Fallo de arranque, corte prolongado de señal o error de salida de procesos. |
-| `configuration_changed` | `ConfigurationChangedEvent` | Modificación de usuarios o recarga exitosa de `user_list.txt`. |
+| `configuration_changed` | `ConfigurationChangedEvent` | Modificación de usuarios o recarga exitosa de `users.toml`. |
 | `monitor_error` | `MonitorErrorEvent` | Fallo temporal de consulta en la API de la plataforma para un usuario. |
 | `backend_status_changed` | `BackendStatusChangedEvent` | Transición de estado del backend (`starting`, `running`, `stopping`, `stopped`). |
 
@@ -110,6 +114,7 @@ type Event interface {
 ```go
 type UserStatusChangedEvent struct {
     BaseEvent
+    Platform string            `json:"platform"`
     UserID   string            `json:"user_id"`
     Alias    string            `json:"alias"`
     Previous domain.UserStatus `json:"previous"`
@@ -145,9 +150,10 @@ type ConfigurationChangedEvent struct {
 
 type MonitorErrorEvent struct {
     BaseEvent
-    UserID string `json:"user_id"`
-    Alias  string `json:"alias"`
-    Error  string `json:"error"`
+    Platform string `json:"platform"`
+    UserID   string `json:"user_id"`
+    Alias    string `json:"alias"`
+    ErrorMsg string `json:"error"`
 }
 
 type BackendStatusChangedEvent struct {

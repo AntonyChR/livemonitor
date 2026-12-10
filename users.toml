@@ -1,4 +1,17 @@
-# id alias record
-7513525489341449273 user1 false
-3977409713946135 user2 false 
-110404486053507 user3 false 
+[[users]]
+id = "7513525489341449273"
+alias = "user1"
+should_record = false
+platform = "douyin"
+
+[[users]]
+id = "3977409713946135"
+alias = "user2"
+should_record = false
+platform = "douyin"
+
+[[users]]
+id = "110404486053507"
+alias = "user3"
+should_record = false
+platform = "douyin"

@@ -1,6 +1,6 @@
 # Arquitectura del Backend en Go
 
-Este documento describe la arquitectura interna, responsabilidades de los componentes, modelos de concurrencia y ciclos de vida del backend de monitoreo y grabación de directos de Douyin.
+Este documento describe la arquitectura interna, responsabilidades de los componentes, modelos de concurrencia y ciclos de vida del backend de monitoreo y grabación de directos. La aplicación nace con soporte para Douyin, pero el núcleo depende de un contrato genérico de plataforma que permite añadir otras plataformas compatibles con Streamlink sin modificar monitores, grabador, configuración ni UI.
 
 ---
 
@@ -37,9 +37,16 @@ La arquitectura está diseñada según los principios de bajo acoplamiento y alt
         |                  |                             v
         v                  v              +-----------------------------+
 +-----------------------------------+     |       Process Runner        |
-|           Douyin Client           |     | (Pipes Unix, grupos pgid,   |
-| (HTTP REST con timeouts y headers)|     |  señales SIGTERM/SIGKILL)   |
-+-----------------------------------+     +-----------------------------+
+|       Platform Registry           |     | (Pipes Unix, grupos pgid,   |
+| (contrato común + clientes por    |     |  señales SIGTERM/SIGKILL)   |
+|  plataforma, p. ej. Douyin)       |     +-----------------------------+
++-----------------------------------+
+        |
+        v
++-----------------------------------+
+|         Douyin Client             |
+| (implementación de platform.Client)|
++-----------------------------------+
 ```
 
 ---
@@ -57,7 +64,7 @@ La arquitectura está diseñada según los principios de bajo acoplamiento y alt
   - `StartMonitoring`: Inicio del ciclo de monitoreo.
   - `Shutdown`: Apagado coordinado e idempotente.
   - `Subscribe`: Suscripción a eventos con entrega no bloqueante y recepción de instantánea inicial.
-  - `ReloadUsers`: Sincronización dinámica de usuarios desde `user_list.txt`.
+  - `ReloadUsers`: Sincronización dinámica de usuarios desde `users.toml`.
   - `AddUser`: Validación, persistencia y registro de un nuevo usuario.
   - `GetSettings` / `UpdateSettings`: Consulta y actualización de la carpeta de grabaciones, la calidad y el archivo de usuarios, persistiendo los cambios en `settings.json`.
 - No depende de stdout ni de interfaces de red o IPC. La UI nativa (`internal/gui`) consume la fachada directamente y el modo CLI conserva el adaptador de consola.
@@ -72,13 +79,21 @@ La arquitectura está diseñada según los principios de bajo acoplamiento y alt
 
 ### 2.3 User Monitor (`internal/monitor/user_monitor.go`)
 - Cada usuario monitorizado cuenta con su propia goroutine y ciclo con `time.Ticker`.
-- Consulta la plataforma mediante `douyin.Client`.
+- Consulta la plataforma mediante el `platform.Client` resuelto para la plataforma del usuario.
 - Maneja errores de forma aislada: una consulta lenta o fallida para un usuario no bloquea a los demás.
-- **Distingue fallos temporales de desconexión**: si la API de Douyin devuelve un error de red o timeout, el estado se mantiene en el último conocido (no se asume erróneamente `offline`), registrando el mensaje de error en `LastQueryError`.
+- **Distingue fallos temporales de desconexión**: si la API de la plataforma devuelve un error de red o timeout, el estado se mantiene en el último conocido (no se asume erróneamente `offline`), registrando el mensaje de error en `LastQueryError`.
+- La identidad de cada monitor es `domain.UserKey{Platform, ID}`, de modo que dos plataformas pueden tener el mismo ID de usuario sin colisionar.
+
+### 2.3.1 Contrato de Plataformas (`internal/platform`)
+- `platform.Client` define `ID`, `Name`, `ValidateUserID`, `GetLiveStatus` (estado y calidades disponibles) y `GetLiveURL`.
+- `platform.Registry` resuelve el cliente por ID, conoce la plataforma por defecto y lista las plataformas para la UI.
+- El paquete `internal/platform/douyin` es la primera implementación del contrato.
+- Añadir una plataforma nueva consiste en implementar `platform.Client` y registrarlo en el composition root (`cmd/recorder/main.go`). Streamlink sigue siendo el extractor común; el cliente devuelve la URL de la página que Streamlink debe consumir.
 
 ### 2.4 Recording Manager y Session (`internal/recorder/`)
 - `RecordingManager`:
-  - Garantiza que **nunca existan dos sesiones simultáneas** para un mismo usuario mediante un mapa protegido por `sync.RWMutex`.
+  - Garantiza que **nunca existan dos sesiones simultáneas** para un mismo usuario mediante un mapa protegido por `sync.RWMutex` e indexado por `domain.UserKey` (plataforma + ID).
+  - El nombre del archivo de salida incluye la plataforma para evitar ambigüedad entre usuarios homónimos.
   - Inicia y supervisa sesiones tanto automáticas como manuales.
   - Genera el resumen formateado (`Summary()`) para logging y monitoreo.
   - Coordina el apagado concurrente de todas las sesiones activas.
@@ -137,12 +152,12 @@ stateDiagram-v2
 1. **Inicio (`Starting`)**:
    - Validación de argumentos y binarios en PATH (`streamlink`, `ffmpeg`).
    - Verificación y creación del directorio de salida.
-   - Carga y validación estricta de `user_list.txt`.
+   - Carga y validación estricta de `users.toml`.
    - Inicialización de componentes internos.
 2. **Ejecución (`Running`)**:
    - Monitores activos consultando periódicamente en paralelo.
    - Detección de directos e inicio de grabaciones automáticas o manuales.
-   - Relectura periódica de `user_list.txt` por rondas (conservando la configuración anterior si el archivo es temporalmente inválido).
+   - Relectura periódica de `users.toml` por rondas (conservando la configuración anterior si el archivo es temporalmente inválido).
    - Publicación continua de eventos.
 3. **Apagado (`Stopping` -> `Stopped`)**:
    - Detención de nuevos inicios y cancelación de monitores.

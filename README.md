@@ -1,6 +1,6 @@
-# Monitor y Grabador de Directos de Douyin (Versión en Go)
+# Monitor y Grabador de Directos multiplataforma (Versión en Go)
 
-Backend robusto y concurrente en Go para el monitoreo y grabación automática de directos de la plataforma Douyin. Incluye una interfaz gráfica nativa construida con MyGo y un modo CLI sin interfaz para operar como servicio autónomo.
+Backend robusto y concurrente en Go para el monitoreo y grabación automática de directos. Actualmente incluye el cliente de Douyin y una arquitectura de plataformas extensible: añadir otra plataforma compatible con Streamlink requiere únicamente implementar un cliente del contrato genérico. Incluye una interfaz gráfica nativa construida con MyGo y un modo CLI sin interfaz para operar como servicio autónomo.
 
 ---
 
@@ -12,7 +12,7 @@ Backend robusto y concurrente en Go para el monitoreo y grabación automática d
 - **libayatana-appindicator3**: necesario para el icono de la bandeja del sistema.
 - **Herramientas en `PATH`**:
   - `ffmpeg` (versión 4.x o superior con soporte MP4).
-  - `streamlink` (versión 5.x o superior con plugin Douyin).
+  - `streamlink` (versión 5.x o superior, con el plugin de cada plataforma que se vaya a monitorizar).
   - `ffprobe` (necesario para pruebas de integración).
   - `notify-send` y `paplay` (opcionales; utilizados para notificaciones y alertas sonoras de escritorio).
 
@@ -52,31 +52,40 @@ Ejemplo:
 {
   "output_directory": "/home/usuario/solid/videos",
   "quality": "sd1",
-  "user_list_file": "/home/usuario/user_list.txt",
+  "default_platform": "douyin",
+  "user_list_file": "/home/usuario/users.toml",
   "minimize_to_tray": false,
   "recording_retry_count": 3,
   "recording_retry_delay_seconds": 5
 }
 ```
 
-La precedencia es: valores por defecto, luego `settings.json` y por último los flags de línea de comandos. Los cambios hechos en la pestaña **Configuración** se escriben inmediatamente en este archivo.
+`default_platform` se usa cuando un usuario del archivo TOML omite la plataforma. La precedencia es: valores por defecto, luego `settings.json` y por último los flags de línea de comandos. Los cambios hechos en la pestaña **Configuración** se escriben inmediatamente en este archivo.
 
-### Archivo de usuarios (`user_list.txt`)
-El backend lee la lista de usuarios en cada ronda de monitoreo. La ruta por defecto es `~/user_list.txt` y puede cambiarse con `-users` o desde la pestaña **Configuración**. El formato es:
+### Archivo de usuarios (`users.toml`)
+El backend lee la lista de usuarios en cada ronda de monitoreo. La ruta por defecto es `~/users.toml` y puede cambiarse con `-users` o desde la pestaña **Configuración**. El formato es TOML:
 
-```text
-# id alias grabar
-7513525489341449273 user1 true
-3977409713946135 user2 true
-110404486053507 user3 false
+```toml
+[[users]]
+id = "7513525489341449273"
+alias = "user1"
+should_record = true
+platform = "douyin"
+
+[[users]]
+id = "999999"
+alias = "gasita"
+should_record = false
+platform = "tiktok"
 ```
 
-- Cada línea debe contener exactamente tres campos: `id alias true|false`.
-- El `id` debe contener únicamente dígitos numéricos.
-- El `alias` no admite espacios en blanco (se permiten guiones y caracteres alfanuméricos).
-- Se admiten comentarios con `#`, líneas vacías y tabulaciones.
-- Si se detecta un ID duplicado o formato incorrecto al inicio, el programa se detiene. Durante la ejecución, se conserva la última configuración válida y se notifica la advertencia.
-- Cambiar a `false` o eliminar un usuario evita nuevas grabaciones, pero **no** interrumpe las que estén actualmente en curso.
+- Cada entrada `[[users]]` admite `id`, `alias`, `should_record` y `platform`.
+- `platform` es opcional; si se omite se usa `default_platform`.
+- El `id` se valida según la plataforma (Douyin exige solo dígitos, TikTok nombres de usuario).
+- El `alias` puede contener espacios.
+- Un mismo `id` puede existir en plataformas distintas; la identidad es `platform + id`.
+- Si se detecta una identidad duplicada o TOML inválido al inicio, el programa se detiene. Durante la ejecución, se conserva la última configuración válida y se notifica la advertencia.
+- Cambiar `should_record` a `false` o eliminar un usuario evita nuevas grabaciones, pero **no** interrumpe las que estén actualmente en curso.
 
 ---
 
@@ -87,45 +96,46 @@ El backend lee la lista de usuarios en cada ronda de monitoreo. La ruta por defe
 La aplicación arranca por defecto en modo gráfico (`ui`):
 
 ```bash
-./bin/recorder -users ./user_list.txt
+./bin/recorder -users ./users.toml
 ```
 
 Para ejecutar sin interfaz, igual que el backend original:
 
 ```bash
-./bin/recorder -mode cli -users ./user_list.txt
+./bin/recorder -mode cli -users ./users.toml
 ```
 
 Si el inicio de una grabación falla, se reintenta automáticamente según el número de reintentos y los segundos entre intentos configurados (por defecto 3 reintentos cada 5 segundos).
 
 Al marcar «Minimizar al cerrar», cerrar la ventana oculta la aplicación en la bandeja del sistema; desde su menú se puede volver a abrir o cerrar definitivamente.
 
-En ambos modos se buscará el archivo de usuarios en la ruta indicada o en `~/user_list.txt`, se usará una pausa de 120 segundos entre rondas y las grabaciones se guardarán en `~/solid/videos`. La carpeta, la calidad y el archivo de usuarios se recuerdan en `settings.json`.
+En ambos modos se buscará el archivo de usuarios en la ruta indicada o en `~/users.toml`, se usará una pausa de 120 segundos entre rondas y las grabaciones se guardarán en `~/solid/videos`. La carpeta, la calidad y el archivo de usuarios se recuerdan en `settings.json`.
 
 La ventana de la UI muestra:
-- **Usuarios**: alias, estado de directo, estado de grabación con temporizador `hh:mm:ss`, grabación automática y acciones de iniciar/detener.
-- **Configuración**: carpeta de grabaciones, archivo de usuarios, calidad por defecto, reintentos de grabación y opción «Minimizar al cerrar», con sus selectores correspondientes.
+- **Usuarios**: alias, plataforma, estado de directo, estado de grabación con temporizador `hh:mm:ss`, selector de calidad por usuario activo, grabación automática y acciones de iniciar/detener.
+- **Añadir usuario**: selector de plataforma (cuando hay más de una registrada), alias e ID de usuario.
+- **Configuración**: carpeta de grabaciones, archivo de usuarios, calidad de respaldo, reintentos de grabación y opción «Minimizar al cerrar», con sus selectores correspondientes.
 - **Barra inferior**: número de usuarios, grabaciones activas, usuarios en directo y acceso a la carpeta de grabaciones.
 
 ### Argumentos posicionales (compatibilidad con la versión TypeScript):
 ```bash
-./bin/recorder [intervalo_segundos] [ruta_user_list.txt]
+./bin/recorder [intervalo_segundos] [ruta_users.toml]
 # Ejemplo:
-./bin/recorder 60 ./user_list.txt
+./bin/recorder 60 ./users.toml
 ```
 
 ### Opciones por flags:
 ```bash
-./bin/recorder -mode cli -interval 60 -users ./user_list.txt -output /ruta/a/videos -quality sd1 -notify=true
+./bin/recorder -mode cli -interval 60 -users ./users.toml -output /ruta/a/videos -quality sd1 -notify=true
 ```
 
 | Flag | Descripción | Valor por defecto |
 |---|---|---|
 | `-mode` | Modo de ejecución: `ui` o `cli` | `ui` |
 | `-interval` | Pausa en segundos tras cada ronda de consultas | `120` |
-| `-users` | Ruta al archivo `user_list.txt` | `~/user_list.txt` |
+| `-users` | Ruta al archivo de usuarios TOML | `~/users.toml` |
 | `-output` | Directorio de destino para las grabaciones | `~/solid/videos` |
-| `-quality` | Calidad de flujo para Streamlink | `"sd1"` |
+| `-quality` | Calidad de respaldo si la plataforma no informa calidades | `"sd1"` |
 | `-notify` | Habilitar notificaciones de escritorio | `true` |
 
 ---
@@ -184,6 +194,7 @@ El backend utiliza la biblioteca estándar `log/slog`. Todos los logs se dirigen
 
 Para más detalles técnicos sobre el diseño interno del backend, consultar la carpeta `docs/`:
 
-- [Arquitectura y Ciclos de Vida](docs/architecture.md): Diagramas de componentes, supervisión de procesos, tuberías Unix y ciclo de vida de la aplicación.
+- [Arquitectura y Ciclos de Vida](docs/architecture.md): Diagramas de componentes, contrato de plataformas, supervisión de procesos, tuberías Unix y ciclo de vida de la aplicación.
 - [Modelos de Estado y Contrato de Eventos](docs/state_models_and_events.md): Definición de `UserStatus`, `RecordingState`, `GlobalStatus` y catálogo de eventos fuertemente tipados.
+- [Añadir una plataforma](docs/adding_platforms.md): Contrato `platform.Client`, registro y checklist para implementar una plataforma nueva.
 - [Funcionalidades Preservadas y Decisiones Técnicas](docs/preserved_features_and_decisions.md): Comparativa exhaustiva respecto al backend en TypeScript, justificación de decisiones y posibles mejoras.
