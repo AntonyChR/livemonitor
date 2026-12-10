@@ -62,13 +62,13 @@ func TestIntegration_RealRecordingAndFFprobe(t *testing.T) {
 
 	user := domain.UserConfig{ID: "777", Alias: "PruebaReal", ShouldRecord: true}
 
-	session, err := manager.Start(user, "https://live.douyin.com/mock", domain.RecordingOriginAuto)
+	session, err := manager.Start(user, "https://live.douyin.com/mock", "sd1", domain.RecordingOriginAuto)
 	if err != nil {
 		t.Fatalf("Start failed: %v", err)
 	}
 
 	// Verify duplicate session rejected
-	_, errDup := manager.Start(user, "https://live.douyin.com/mock", domain.RecordingOriginAuto)
+	_, errDup := manager.Start(user, "https://live.douyin.com/mock", "sd1", domain.RecordingOriginAuto)
 	if errDup == nil {
 		t.Fatal("expected duplicate session to be rejected")
 	}
