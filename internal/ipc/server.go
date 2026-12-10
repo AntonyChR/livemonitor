@@ -1,3 +1,4 @@
+// Deprecated: this package will be removed in futures versions
 package ipc
 
 import (
