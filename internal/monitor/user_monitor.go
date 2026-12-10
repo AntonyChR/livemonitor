@@ -176,10 +176,9 @@ func (m *UserMonitor) PollOnce(ctx context.Context) {
 	m.mu.Lock()
 	if err != nil {
 
-		// Preserve the last known live state during transient errors. A failed
-		// query must not be reported as a real "offline" transition.
 		m.status.LastQueryError = err.Error()
 
+		m.status.LiveState = domain.LiveStateOffline
 		curr := m.status
 		m.mu.Unlock()
 
