@@ -8,17 +8,17 @@ import (
 
 	"live-recorder/internal/config"
 	"live-recorder/internal/domain"
-	"live-recorder/internal/platform/douyin"
+	"live-recorder/internal/platform"
 )
 
 func TestApplicationService_AddUser(t *testing.T) {
 	dir := t.TempDir()
 	opts := config.DefaultSettings()
-	opts.DefaultUserListFile = filepath.Join(dir, "user_list.txt")
+	opts.DefaultUserListFile = filepath.Join(dir, "users.toml")
 	opts.OutputDirectory = filepath.Join(dir, "videos")
 
-	client := &mockDouyinClient{statusMap: make(map[string]douyin.LiveStatus)}
-	svc := NewApplicationService(opts, client, &mockRunner{}, []domain.UserConfig{
+	client := &mockPlatformClient{statusMap: make(map[string]platform.LiveStatus)}
+	svc := NewApplicationService(opts, testRegistry(client), &mockRunner{}, []domain.UserConfig{
 		{ID: "101", Alias: "Alice", ShouldRecord: true},
 	})
 	ctx := context.Background()
@@ -27,7 +27,7 @@ func TestApplicationService_AddUser(t *testing.T) {
 		t.Fatalf("AddUser failed: %v", err)
 	}
 
-	users, err := config.ReadUsersFromFile(opts.DefaultUserListFile)
+	users, err := config.ReadUsersFromFile(opts.DefaultUserListFile, opts.DefaultPlatform)
 	if err != nil {
 		t.Fatalf("reading saved users: %v", err)
 	}
@@ -41,18 +41,21 @@ func TestApplicationService_AddUser(t *testing.T) {
 	if err := svc.AddUser(ctx, domain.UserConfig{ID: "202", Alias: "Other"}); err == nil {
 		t.Error("duplicate ID was accepted")
 	}
-	if err := svc.AddUser(ctx, domain.UserConfig{ID: "303", Alias: "bad alias"}); err == nil {
-		t.Error("alias with whitespace was accepted")
+	if err := svc.AddUser(ctx, domain.UserConfig{ID: "303"}); err == nil {
+		t.Error("user without alias was accepted")
 	}
 	if err := svc.AddUser(ctx, domain.UserConfig{ID: "abc", Alias: "Carol"}); err == nil {
 		t.Error("non-numeric ID was accepted")
+	}
+	if err := svc.AddUser(ctx, domain.UserConfig{Platform: "unknown", ID: "404", Alias: "Dave"}); err == nil {
+		t.Error("unknown platform was accepted")
 	}
 }
 
 func TestApplicationService_UpdateSettings(t *testing.T) {
 	dir := t.TempDir()
-	userFile1 := filepath.Join(dir, "users1.txt")
-	userFile2 := filepath.Join(dir, "users2.txt")
+	userFile1 := filepath.Join(dir, "users1.toml")
+	userFile2 := filepath.Join(dir, "users2.toml")
 	if err := config.SaveUsersAtomic(userFile1, []domain.UserConfig{{ID: "101", Alias: "Alice"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +72,8 @@ func TestApplicationService_UpdateSettings(t *testing.T) {
 	opts.OutputDirectory = filepath.Join(dir, "videos")
 	opts.SettingsFile = settingsFile
 
-	client := &mockDouyinClient{statusMap: make(map[string]douyin.LiveStatus)}
-	svc := NewApplicationService(opts, client, &mockRunner{}, []domain.UserConfig{
+	client := &mockPlatformClient{statusMap: make(map[string]platform.LiveStatus)}
+	svc := NewApplicationService(opts, testRegistry(client), &mockRunner{}, []domain.UserConfig{
 		{ID: "101", Alias: "Alice"},
 	})
 	ctx := context.Background()
@@ -130,7 +133,7 @@ func TestApplicationService_UpdateSettings(t *testing.T) {
 	}
 
 	missing := got
-	missing.DefaultUserListFile = filepath.Join(dir, "missing.txt")
+	missing.DefaultUserListFile = filepath.Join(dir, "missing.toml")
 	if err := svc.UpdateSettings(missing); err == nil {
 		t.Error("missing user list file was accepted")
 	}

@@ -35,47 +35,47 @@ func (m *Manager) SetRecordingRetryPolicy(count int, delay time.Duration) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) beginAttempt(userID string, origin domain.RecordingOrigin) *recordingAttempt {
+func (m *Manager) beginAttempt(key domain.UserKey, origin domain.RecordingOrigin) *recordingAttempt {
 	m.mu.Lock()
-	if previous := m.attempts[userID]; previous != nil && previous.cancel != nil {
+	if previous := m.attempts[key]; previous != nil && previous.cancel != nil {
 		previous.cancel()
 	}
 	attempt := &recordingAttempt{origin: origin}
-	m.attempts[userID] = attempt
+	m.attempts[key] = attempt
 	m.mu.Unlock()
 	return attempt
 }
 
-func (m *Manager) attemptCurrent(userID string, attempt *recordingAttempt) bool {
+func (m *Manager) attemptCurrent(key domain.UserKey, attempt *recordingAttempt) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return !m.closing && m.attempts[userID] == attempt
+	return !m.closing && m.attempts[key] == attempt
 }
 
-func (m *Manager) cancelAttempt(userID string) {
-	m.cancelAttemptIf(userID, nil)
+func (m *Manager) cancelAttempt(key domain.UserKey) {
+	m.cancelAttemptIf(key, nil)
 }
 
-func (m *Manager) cancelAutoAttempt(userID string) {
+func (m *Manager) cancelAutoAttempt(key domain.UserKey) {
 	origin := domain.RecordingOriginAuto
-	m.cancelAttemptIf(userID, &origin)
+	m.cancelAttemptIf(key, &origin)
 }
 
-func (m *Manager) cancelAttemptIf(userID string, origin *domain.RecordingOrigin) {
+func (m *Manager) cancelAttemptIf(key domain.UserKey, origin *domain.RecordingOrigin) {
 	m.mu.Lock()
-	attempt := m.attempts[userID]
+	attempt := m.attempts[key]
 	if attempt != nil && (origin == nil || attempt.origin == *origin) {
 		if attempt.cancel != nil {
 			attempt.cancel()
 		}
-		delete(m.attempts, userID)
+		delete(m.attempts, key)
 	}
 	m.mu.Unlock()
 }
 
-func (m *Manager) scheduleRetry(userID string, attempt *recordingAttempt) {
+func (m *Manager) scheduleRetry(key domain.UserKey, attempt *recordingAttempt) {
 	m.mu.Lock()
-	if m.attempts[userID] != attempt {
+	if m.attempts[key] != attempt {
 		m.mu.Unlock()
 		return
 	}
@@ -84,15 +84,15 @@ func (m *Manager) scheduleRetry(userID string, attempt *recordingAttempt) {
 		if attempt.cancel != nil {
 			attempt.cancel()
 		}
-		delete(m.attempts, userID)
+		delete(m.attempts, key)
 		m.mu.Unlock()
 		if retries > 0 {
 			slog.Warn("Reintentos de grabación agotados",
-				"user_id", userID,
+				"user_key", key.String(),
 				"reintentos", retries,
 			)
 		} else {
-			slog.Warn("Grabación fallida; reintentos deshabilitados", "user_id", userID)
+			slog.Warn("Grabación fallida; reintentos deshabilitados", "user_key", key.String())
 		}
 		return
 	}
@@ -116,7 +116,7 @@ func (m *Manager) scheduleRetry(userID string, attempt *recordingAttempt) {
 		}
 
 		m.mu.Lock()
-		if m.attempts[userID] != attempt {
+		if m.attempts[key] != attempt {
 			m.mu.Unlock()
 			return
 		}
@@ -126,94 +126,96 @@ func (m *Manager) scheduleRetry(userID string, attempt *recordingAttempt) {
 		// A failed session is removed by the recorder manager right after
 		// its failure callback returns. Wait for that before retrying, even
 		// when the configured delay is zero.
-		if !m.waitForSessionEnd(userID, attempt) {
+		if !m.waitForSessionEnd(key, attempt) {
 			return
 		}
 
-		user, roomID, ok := m.retryTarget(userID, attempt.origin)
+		user, ok := m.retryTarget(key, attempt.origin)
 		if !ok {
-			m.cancelAttempt(userID)
+			m.cancelAttempt(key)
 			return
 		}
 
 		slog.Info("Reintentando inicio de grabación",
-			"user_id", userID,
+			"platform", user.Platform,
+			"user_id", user.ID,
 			"alias", user.Alias,
 			"intento", attemptNumber,
 			"max_reintentos", maxRetries,
 			"espera_segundos", delay.Seconds(),
 		)
-		_, _ = m.triggerRecordingAttempt(user, roomID, attempt.origin, attempt)
+		_, _ = m.triggerRecordingAttempt(user, attempt.origin, attempt)
 	}()
 }
 
 // waitForSessionEnd waits briefly for a failed session to leave the recorder
 // manager. It returns false when the attempt was canceled or the manager
 // keeps tracking a session for too long.
-func (m *Manager) waitForSessionEnd(userID string, attempt *recordingAttempt) bool {
+func (m *Manager) waitForSessionEnd(key domain.UserKey, attempt *recordingAttempt) bool {
 	deadline := time.Now().Add(2 * time.Second)
-	for m.recordings.Has(userID) {
-		if !m.attemptCurrent(userID, attempt) {
+	for m.recordings.Has(key) {
+		if !m.attemptCurrent(key, attempt) {
 			return false
 		}
 		if time.Now().After(deadline) {
-			m.cancelAttempt(userID)
+			m.cancelAttempt(key)
 			return false
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	return m.attemptCurrent(userID, attempt)
+	return m.attemptCurrent(key, attempt)
 }
 
-func (m *Manager) retryTarget(userID string, origin domain.RecordingOrigin) (domain.UserConfig, string, bool) {
+func (m *Manager) retryTarget(key domain.UserKey, origin domain.RecordingOrigin) (domain.UserConfig, bool) {
 	m.mu.RLock()
-	user, exists := m.users[userID]
-	mon := m.monitors[userID]
+	user, exists := m.users[key]
+	mon := m.monitors[key]
 	closing := m.closing
 	m.mu.RUnlock()
 
 	if !exists || mon == nil || closing {
-		return domain.UserConfig{}, "", false
+		return domain.UserConfig{}, false
 	}
 	status := mon.Status()
-	if status.LiveState != domain.LiveStateLive || status.RoomID == "" {
-		return domain.UserConfig{}, "", false
+	if status.LiveState != domain.LiveStateLive {
+		return domain.UserConfig{}, false
 	}
 	if origin == domain.RecordingOriginAuto && !status.AutoRecordEnabled {
-		return domain.UserConfig{}, "", false
+		return domain.UserConfig{}, false
 	}
-	if m.recordings.Has(userID) {
-		return domain.UserConfig{}, "", false
+	if m.recordings.Has(key) {
+		return domain.UserConfig{}, false
 	}
-	return user, status.RoomID, true
+	return user, true
 }
 
 // HandleRecordingConfirmed clears the retry state once FFmpeg reports
 // progress and the recording is actually running.
-func (m *Manager) HandleRecordingConfirmed(userID string) {
-	m.cancelAttempt(userID)
+func (m *Manager) HandleRecordingConfirmed(key domain.UserKey) {
+	m.cancelAttempt(key)
 }
 
 // HandleRecordingEnded clears the retry state for a recording that stopped
 // normally or failed after it had already started.
-func (m *Manager) HandleRecordingEnded(userID string) {
-	m.cancelAttempt(userID)
+func (m *Manager) HandleRecordingEnded(key domain.UserKey) {
+	m.cancelAttempt(key)
 }
 
 // HandleRecordingFailed schedules another attempt when the session failed
 // before confirming its first frame. Failures after recording started are
 // not retried.
 func (m *Manager) HandleRecordingFailed(info domain.RecordingSessionInfo) {
+	key := info.UserKey()
 	if info.StartedAt != nil {
-		m.cancelAttempt(info.UserID)
+		m.cancelAttempt(key)
 		return
 	}
 
 	m.mu.RLock()
-	attempt := m.attempts[info.UserID]
+	attempt := m.attempts[key]
 	m.mu.RUnlock()
 	if attempt == nil {
 		return
 	}
-	m.scheduleRetry(info.UserID, attempt)
+	m.scheduleRetry(key, attempt)
 }

@@ -2,28 +2,29 @@ package monitor
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"live-recorder/internal/domain"
-	"live-recorder/internal/platform/douyin"
+	"live-recorder/internal/platform"
 )
 
 // MonitorCallback receives state updates from a UserMonitor.
 type MonitorCallback interface {
 	OnUserStatusChanged(prev domain.UserStatus, curr domain.UserStatus)
 	OnQueryError(user domain.UserConfig, err error)
-	OnLiveDetected(user domain.UserConfig, roomID string)
+	OnLiveDetected(user domain.UserConfig)
 }
 
 // UserMonitor manages the polling loop for an individual user.
 type UserMonitor struct {
 	mu          sync.RWMutex
 	user        domain.UserConfig
-	client      douyin.Client
+	client      platform.Client
 	interval    time.Duration
 	callback    MonitorCallback
-	lastRoomID  string
 	status      domain.UserStatus
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -34,7 +35,7 @@ type UserMonitor struct {
 // NewUserMonitor creates a UserMonitor for a given user.
 func NewUserMonitor(
 	user domain.UserConfig,
-	client douyin.Client,
+	client platform.Client,
 	interval time.Duration,
 	callback MonitorCallback,
 ) *UserMonitor {
@@ -44,6 +45,7 @@ func NewUserMonitor(
 		interval: interval,
 		callback: callback,
 		status: domain.UserStatus{
+			Platform:          user.Platform,
 			ID:                user.ID,
 			Alias:             user.Alias,
 			LiveState:         domain.LiveStateUnknown,
@@ -125,6 +127,24 @@ func (m *UserMonitor) SetAlias(alias string) {
 	}
 }
 
+// SetQuality selects one of the qualities currently reported by the platform.
+func (m *UserMonitor) SetQuality(quality string) error {
+	m.mu.Lock()
+	if !slices.Contains(m.status.AvailableQualities, quality) {
+		m.mu.Unlock()
+		return fmt.Errorf("calidad no disponible para este usuario: %s", quality)
+	}
+	prev := m.status
+	m.status.SelectedQuality = quality
+	curr := m.status
+	m.mu.Unlock()
+
+	if m.callback != nil && prev.SelectedQuality != curr.SelectedQuality {
+		m.callback.OnUserStatusChanged(prev, curr)
+	}
+	return nil
+}
+
 // SetRecordingState updates the observed recording state for this user.
 func (m *UserMonitor) SetRecordingState(state domain.RecordingState, sessionID string) {
 	m.mu.Lock()
@@ -144,24 +164,21 @@ func (m *UserMonitor) PollOnce(ctx context.Context) {
 	m.mu.RLock()
 	user := m.user
 	prev := m.status
-	prevRoomID := m.lastRoomID
 	m.mu.RUnlock()
 
 	if prev.RecordingState == domain.RecordingStateRecording {
 		return
 	}
 
-	liveStatus, err := m.client.GetLiveStatus(ctx, user.ID)
+	liveStatus, qualities, err := m.client.GetLiveStatus(ctx, user.ID)
 	now := time.Now()
 
 	m.mu.Lock()
 	if err != nil {
 
-		// set default live state: unknown
+		// Preserve the last known live state during transient errors. A failed
+		// query must not be reported as a real "offline" transition.
 		m.status.LastQueryError = err.Error()
-		m.status.LiveState = domain.LiveStateOffline
-		m.status.RoomID = ""
-		m.lastRoomID = ""
 
 		curr := m.status
 		m.mu.Unlock()
@@ -175,36 +192,40 @@ func (m *UserMonitor) PollOnce(ctx context.Context) {
 
 	m.status.LastQuerySuccess = &now
 	m.status.LastQueryError = ""
+	m.status.AvailableQualities = qualities
+	m.status.SelectedQuality = chooseQuality(prev.SelectedQuality, qualities)
 
-	var roomIDChanged bool
 	var newLiveDetected bool
 
-	if liveStatus.Status == douyin.StatusLive {
+	if liveStatus.State == domain.LiveStateLive {
 		m.status.LiveState = domain.LiveStateLive
-		m.status.RoomID = liveStatus.RoomID
-		if prevRoomID != liveStatus.RoomID {
-			m.lastRoomID = liveStatus.RoomID
-			roomIDChanged = true
-		}
-		if prev.LiveState != domain.LiveStateLive || roomIDChanged {
-			newLiveDetected = true
-		}
+		newLiveDetected = prev.LiveState != domain.LiveStateLive
 	} else {
 		m.status.LiveState = domain.LiveStateOffline
-		m.status.RoomID = ""
-		m.lastRoomID = ""
 	}
 	curr := m.status
 	m.mu.Unlock()
 
 	if m.callback != nil {
-		if prev.LiveState != curr.LiveState || prev.RoomID != curr.RoomID {
+		if prev.LiveState != curr.LiveState ||
+			prev.SelectedQuality != curr.SelectedQuality ||
+			!slices.Equal(prev.AvailableQualities, curr.AvailableQualities) {
 			m.callback.OnUserStatusChanged(prev, curr)
 		}
 		if newLiveDetected {
-			m.callback.OnLiveDetected(user, liveStatus.RoomID)
+			m.callback.OnLiveDetected(user)
 		}
 	}
+}
+
+func chooseQuality(selected string, qualities []string) string {
+	if slices.Contains(qualities, selected) {
+		return selected
+	}
+	if len(qualities) > 0 {
+		return qualities[0]
+	}
+	return ""
 }
 
 func (m *UserMonitor) loop(ctx context.Context) {

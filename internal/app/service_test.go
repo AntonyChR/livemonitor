@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"sync"
 	"testing"
@@ -9,26 +10,53 @@ import (
 
 	"live-recorder/internal/config"
 	"live-recorder/internal/domain"
-	"live-recorder/internal/platform/douyin"
+	"live-recorder/internal/platform"
 	"live-recorder/internal/recorder"
 )
 
-type mockDouyinClient struct {
+type mockPlatformClient struct {
 	mu        sync.Mutex
-	statusMap map[string]douyin.LiveStatus
+	statusMap map[string]platform.LiveStatus
 }
 
-func (m *mockDouyinClient) GetLiveStatus(ctx context.Context, userID string) (douyin.LiveStatus, error) {
+func (m *mockPlatformClient) ID() string   { return "douyin" }
+func (m *mockPlatformClient) Name() string { return "Douyin" }
+
+func (m *mockPlatformClient) ValidateUserID(userID string) error {
+	if userID == "" {
+		return errors.New("ID vacío")
+	}
+	for _, r := range userID {
+		if r < '0' || r > '9' {
+			return errors.New("el ID debe contener solo dígitos")
+		}
+	}
+	return nil
+}
+
+func (m *mockPlatformClient) GetLiveStatus(ctx context.Context, userID string) (platform.LiveStatus, []string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if st, ok := m.statusMap[userID]; ok {
-		return st, nil
+		return st, []string{"sd1"}, nil
 	}
-	return douyin.LiveStatus{Status: douyin.StatusOffline}, nil
+	return platform.LiveStatus{State: domain.LiveStateOffline}, []string{"sd1"}, nil
 }
 
-func (m *mockDouyinClient) GetLiveURL(ctx context.Context, roomID string) (string, error) {
-	return "https://live.douyin.com/" + roomID, nil
+func (m *mockPlatformClient) GetLiveURL(ctx context.Context, userID string) (string, error) {
+	return "https://live.douyin.com/" + userID, nil
+}
+
+func testKey(id string) domain.UserKey {
+	return domain.UserKey{Platform: "douyin", ID: id}
+}
+
+func testRegistry(client platform.Client) *platform.Registry {
+	registry, err := platform.NewRegistry("douyin", client)
+	if err != nil {
+		panic(err)
+	}
+	return registry
 }
 
 type mockRunner struct{}
@@ -59,7 +87,7 @@ func (p *mockPipeline) Close() error {
 }
 
 func TestApplicationService_LifecycleAndSnapshot(t *testing.T) {
-	client := &mockDouyinClient{statusMap: make(map[string]douyin.LiveStatus)}
+	client := &mockPlatformClient{statusMap: make(map[string]platform.LiveStatus)}
 	opts := config.DefaultSettings()
 	opts.DefaultCheckLiveStatusInterval = 1 // 1 second interval
 
@@ -68,7 +96,7 @@ func TestApplicationService_LifecycleAndSnapshot(t *testing.T) {
 		{ID: "102", Alias: "Bob", ShouldRecord: false},
 	}
 
-	svc := NewApplicationService(opts, client, &mockRunner{}, users)
+	svc := NewApplicationService(opts, testRegistry(client), &mockRunner{}, users)
 
 	ctx := context.Background()
 
@@ -106,7 +134,7 @@ func TestApplicationService_LifecycleAndSnapshot(t *testing.T) {
 	}
 
 	// Set auto record
-	err = svc.SetAutoRecord(ctx, "102", true)
+	err = svc.SetAutoRecord(ctx, testKey("102"), true)
 	if err != nil {
 		t.Fatalf("SetAutoRecord failed: %v", err)
 	}

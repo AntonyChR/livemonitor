@@ -1,100 +1,115 @@
 package config
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"live-recorder/internal/domain"
 )
 
-// ReadUsers parses the content of a user_list.txt file.
-// Matches exact validation rules from the TypeScript implementation:
-// - Ignores empty lines and comments (#)
-// - Splits each line by whitespace
-// - Expects exactly: id alias true|false
-// - ID must be numeric digits only
-// - Flags must be strictly "true" or "false"
-// - Disallows duplicate IDs
-func ReadUsers(text string) ([]domain.UserConfig, error) {
-	lines := strings.Split(text, "\n")
-	userMap := make(map[string]domain.UserConfig)
-	var users []domain.UserConfig
+// usersFile is the TOML representation of the user list.
+type usersFile struct {
+	Users []domain.UserConfig `toml:"users"`
+}
 
-	for index, rawLine := range lines {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
-			return nil, fmt.Errorf("Línea %d: se esperaba \"id alias true|false\" (alias sin espacios)", index+1)
-		}
-		id := fields[0]
-		alias := fields[1]
-		flag := fields[2]
+// ReadUsers parses the content of a TOML users file.
+//
+// Canonical format:
+//
+//	[[users]]
+//	id = "123123"
+//	alias = "guagua"
+//	should_record = true
+//	platform = "douyin"
+//
+// Users without a platform get defaultPlatform assigned.
+func ReadUsers(text string, defaultPlatform string) ([]domain.UserConfig, error) {
+	if strings.TrimSpace(text) == "" {
+		return nil, nil
+	}
+	if strings.TrimSpace(defaultPlatform) == "" {
+		defaultPlatform = LegacyDefaultPlatform
+	}
 
-		// Check id contains only digits
-		if !isAllDigits(id) || alias == "" || (flag != "true" && flag != "false") {
-			return nil, fmt.Errorf("Línea %d: se esperaba \"id alias true|false\" (alias sin espacios)", index+1)
-		}
+	var file usersFile
+	if err := toml.Unmarshal([]byte(text), &file); err != nil {
+		return nil, fmt.Errorf("archivo de usuarios TOML inválido: %w", err)
+	}
 
-		if _, exists := userMap[id]; exists {
-			return nil, fmt.Errorf("Línea %d: ID duplicado %s", index+1, id)
-		}
+	users := make([]domain.UserConfig, len(file.Users))
+	copy(users, file.Users)
 
-		user := domain.UserConfig{
-			ID:           id,
-			Alias:        alias,
-			ShouldRecord: flag == "true",
+	seen := make(map[domain.UserKey]struct{}, len(users))
+	for i := range users {
+		users[i].Platform = strings.TrimSpace(users[i].Platform)
+		users[i].ID = strings.TrimSpace(users[i].ID)
+		users[i].Alias = strings.TrimSpace(users[i].Alias)
+		if users[i].Platform == "" {
+			users[i].Platform = defaultPlatform
 		}
-		userMap[id] = user
-		users = append(users, user)
+		if err := ValidateUser(users[i]); err != nil {
+			return nil, fmt.Errorf("usuario %d: %w", i+1, err)
+		}
+		key := users[i].Key()
+		if _, exists := seen[key]; exists {
+			return nil, fmt.Errorf("ID duplicado %s en la plataforma %s", users[i].ID, users[i].Platform)
+		}
+		seen[key] = struct{}{}
 	}
 
 	return users, nil
 }
 
-// ReadUsersFromFile reads and parses user list from a file.
-func ReadUsersFromFile(filePath string) ([]domain.UserConfig, error) {
-	bytes, err := os.ReadFile(filePath)
+// ReadUsersFromFile reads and parses a TOML users file, assigning
+// defaultPlatform to users that omit it.
+func ReadUsersFromFile(filePath string, defaultPlatform string) ([]domain.UserConfig, error) {
+	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, err
 	}
-	return ReadUsers(string(bytes))
+	return ReadUsers(string(data), defaultPlatform)
 }
 
-// SaveUsersAtomic writes the user configs to a file atomically using a temporary file.
+// SaveUsersAtomic writes the user configs to a TOML file atomically.
 func SaveUsersAtomic(filePath string, users []domain.UserConfig) error {
+	normalized := make([]domain.UserConfig, len(users))
+	copy(normalized, users)
+	for i := range normalized {
+		normalized[i].Platform = strings.TrimSpace(normalized[i].Platform)
+		normalized[i].ID = strings.TrimSpace(normalized[i].ID)
+		normalized[i].Alias = strings.TrimSpace(normalized[i].Alias)
+		if normalized[i].Platform == "" {
+			normalized[i].Platform = LegacyDefaultPlatform
+		}
+		if err := ValidateUser(normalized[i]); err != nil {
+			return fmt.Errorf("usuario %d: %w", i+1, err)
+		}
+	}
+
+	var data []byte
+	if len(normalized) == 0 {
+		data = []byte("users = []\n")
+	} else {
+		encoded, err := toml.Marshal(usersFile{Users: normalized})
+		if err != nil {
+			return fmt.Errorf("error al serializar usuarios: %w", err)
+		}
+		data = append(encoded, '\n')
+	}
+
 	dir := filepath.Dir(filePath)
-	tempFile, err := os.CreateTemp(dir, "user_list_*.tmp")
+	tempFile, err := os.CreateTemp(dir, "users_*.toml.tmp")
 	if err != nil {
 		return fmt.Errorf("error al crear archivo temporal para guardar usuarios: %w", err)
 	}
 	tempPath := tempFile.Name()
 	defer os.Remove(tempPath)
 
-	writer := bufio.NewWriter(tempFile)
-	if _, err := writer.WriteString("# id alias record\n"); err != nil {
-		tempFile.Close()
-		return err
-	}
-
-	for _, user := range users {
-		flag := "false"
-		if user.ShouldRecord {
-			flag = "true"
-		}
-		if _, err := fmt.Fprintf(writer, "%s %s %s\n", user.ID, user.Alias, flag); err != nil {
-			tempFile.Close()
-			return err
-		}
-	}
-
-	if err := writer.Flush(); err != nil {
+	if _, err := tempFile.Write(data); err != nil {
 		tempFile.Close()
 		return err
 	}
@@ -105,38 +120,23 @@ func SaveUsersAtomic(filePath string, users []domain.UserConfig) error {
 	if err := tempFile.Close(); err != nil {
 		return err
 	}
-
 	if err := os.Rename(tempPath, filePath); err != nil {
 		return fmt.Errorf("error al reemplazar archivo de usuarios: %w", err)
 	}
 	return nil
 }
 
-// ValidateUser checks that a user can be written to and read back from
-// the user list file. Aliases cannot contain whitespace because fields are
-// separated by spaces.
+// ValidateUser checks the platform-independent shape of a user. Platform
+// specific rules (for example numeric IDs) belong to the platform client.
 func ValidateUser(user domain.UserConfig) error {
-	if !isAllDigits(strings.TrimSpace(user.ID)) {
-		return fmt.Errorf("el ID de usuario debe contener solo dígitos")
+	if strings.TrimSpace(user.Platform) == "" {
+		return fmt.Errorf("la plataforma de usuario es obligatoria")
 	}
-	alias := strings.TrimSpace(user.Alias)
-	if alias == "" {
+	if strings.TrimSpace(user.ID) == "" {
+		return fmt.Errorf("el ID de usuario es obligatorio")
+	}
+	if strings.TrimSpace(user.Alias) == "" {
 		return fmt.Errorf("el alias no puede estar vacío")
 	}
-	if strings.ContainsAny(alias, " \t\r\n") {
-		return fmt.Errorf("el alias no puede contener espacios en blanco")
-	}
 	return nil
-}
-
-func isAllDigits(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	for _, r := range s {
-		if !unicode.IsDigit(r) {
-			return false
-		}
-	}
-	return true
 }

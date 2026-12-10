@@ -13,6 +13,7 @@ import (
 const (
 	liveColumnWidth      float32 = 120
 	recordingColumnWidth float32 = 210
+	qualityColumnWidth   float32 = 170
 	autoColumnWidth      float32 = 90
 	actionsColumnWidth   float32 = 208
 	controlWidth         float32 = 100
@@ -77,7 +78,7 @@ func (a *App) header(c *ui.Context, t *ui.Theme) {
 			ui.Box(c).Size(4, 24).Background(t.Accent)
 			ui.Column(c).Gap(0).Children(func() {
 				ui.Text(c, "LIVEMONITOR").FontSize(17).Bold().LetterSpacing(1)
-				ui.Text(c, "Grabador de directos de Douyin").FontSize(11).TextColor(t.TextMuted)
+				ui.Text(c, "Grabador de directos multiplataforma").FontSize(11).TextColor(t.TextMuted)
 			})
 			ui.Spacer(c)
 			ui.Box(c).Size(8, 8).Background(a.backendColor(t))
@@ -178,6 +179,10 @@ func (a *App) addUserForm(c *ui.Context, t *ui.Theme) {
 		Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "NUEVO USUARIO").Width(120).FontSize(12).Bold()
+				if len(a.platformIDs) > 1 {
+					ui.Select(c.Key("add-platform"), &a.addPlatform, a.platformIDs).
+						Label("Plataforma").Width(150)
+				}
 				ui.TextInput(c.Key("add-alias"), &a.addAlias).
 					Placeholder("Alias").Label("Alias").Width(240).
 					OnSubmit(a.submitNewUser)
@@ -203,6 +208,7 @@ func (a *App) usersHeader(c *ui.Context, t *ui.Theme) {
 		ui.Text(c, "ALIAS").Grow(1).FontSize(11).Bold().TextColor(t.TextMuted)
 		ui.Text(c, "ESTADO").Width(liveColumnWidth).FontSize(11).Bold().TextColor(t.TextMuted)
 		ui.Text(c, "GRABACIÓN").Width(recordingColumnWidth).FontSize(11).Bold().TextColor(t.TextMuted)
+		ui.Text(c, "CALIDAD").Width(qualityColumnWidth).FontSize(11).Bold().TextColor(t.TextMuted)
 		ui.Text(c, "AUTO").Width(autoColumnWidth).FontSize(11).Bold().TextColor(t.TextMuted)
 		ui.Text(c, "ACCIONES").Width(actionsColumnWidth).FontSize(11).Bold().TextColor(t.TextMuted)
 	})
@@ -221,20 +227,22 @@ func (a *App) userRow(c *ui.Context, t *ui.Theme, i int) {
 	row.Children(func() {
 		ui.Column(c).Grow(1).Gap(0).Children(func() {
 			ui.Text(c, user.Alias).Bold().SingleLine()
-			ui.Textf(c, "ID %s", user.ID).FontSize(11).TextColor(t.TextMuted).SingleLine()
+			ui.Textf(c, "%s · ID %s", a.platformName(user.Platform), user.ID).FontSize(11).TextColor(t.TextMuted).SingleLine()
 		})
 
 		a.liveCell(c, t, user)
 
 		a.recordingCell(c, t, user, state)
 
+		a.qualityCell(c, t, user, state)
+
 		enabled := a.autoRecordFor(user)
-		_, autoPending := a.pendingAuto[user.ID]
+		_, autoPending := a.pendingAuto[user.Key()]
 		ui.Row(c).Width(autoColumnWidth).Children(func() {
 			ui.Checkbox(c.Key("auto"), &enabled, "Auto").
 				Disabled(autoPending).
 				OnChange(func() {
-					a.setAutoRecord(user.ID, enabled)
+					a.setAutoRecord(user.Key(), enabled)
 				})
 		})
 
@@ -264,7 +272,7 @@ func (a *App) recordingCell(c *ui.Context, t *ui.Theme, user domain.UserStatus, 
 		case domain.RecordingStateRecording:
 			ui.Box(c).Size(8, 8).Background(t.Danger)
 			ui.Text(c, "GRABANDO").FontSize(11).Bold().TextColor(t.Danger)
-			ui.Text(c, a.recordingClock(user.ID)).Font("monospace").FontFeatures("tnum").
+			ui.Text(c, a.recordingClock(user.Key())).Font("monospace").FontFeatures("tnum").
 				FontSize(12).TextColor(t.Text)
 		case domain.RecordingStateStarting:
 			ui.Box(c).Size(8, 8).Background(t.Warning)
@@ -281,8 +289,36 @@ func (a *App) recordingCell(c *ui.Context, t *ui.Theme, user domain.UserStatus, 
 	})
 }
 
-func (a *App) recordingClock(userID string) string {
-	session, ok := a.sessionFor(userID)
+func (a *App) qualityCell(c *ui.Context, t *ui.Theme, user domain.UserStatus, state domain.RecordingState) {
+	ui.Row(c).Width(qualityColumnWidth).AlignItems(ui.Center).Children(func() {
+		if user.LiveState != domain.LiveStateLive || len(user.AvailableQualities) == 0 {
+			ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted)
+			return
+		}
+		selected := a.qualityFor(user)
+		canChange := state != domain.RecordingStateRecording &&
+			state != domain.RecordingStateStarting &&
+			state != domain.RecordingStateStopping
+		ui.Select(c.Key("quality"), &selected, user.AvailableQualities).
+			Width(qualityColumnWidth).Label("Calidad").Disabled(!canChange).
+			OnChange(func() {
+				a.setQuality(user.Key(), selected)
+			})
+	})
+}
+
+func (a *App) qualityFor(user domain.UserStatus) string {
+	if user.SelectedQuality != "" {
+		return user.SelectedQuality
+	}
+	if len(user.AvailableQualities) > 0 {
+		return user.AvailableQualities[0]
+	}
+	return ""
+}
+
+func (a *App) recordingClock(key domain.UserKey) string {
+	session, ok := a.sessionFor(key)
 	if !ok {
 		return "00:00:00"
 	}
@@ -306,7 +342,7 @@ func (a *App) actionCell(c *ui.Context, t *ui.Theme, user domain.UserStatus, sta
 	starting := state == domain.RecordingStateStarting
 	stopping := state == domain.RecordingStateStopping
 	recording := state == domain.RecordingStateRecording
-	_, busy := a.pendingRecording[user.ID]
+	_, busy := a.pendingRecording[user.Key()]
 
 	recordLabel := "Grabar"
 	if starting {
@@ -325,13 +361,13 @@ func (a *App) actionCell(c *ui.Context, t *ui.Theme, user domain.UserStatus, sta
 		if !canRecord {
 			record.Background(t.Surface).TextColor(t.TextMuted).Border(1, t.Border)
 		}
-		record.OnClick(func() { a.startRecording(user.ID) })
+		record.OnClick(func() { a.startRecording(user.Key()) })
 
 		stop := ui.Button(c.Key("stop"), stopLabel).Width(controlWidth).Disabled(!canStop)
 		if canStop {
 			stop.Background(t.Danger).TextColor(t.AccentText).BorderWidth(0)
 		}
-		stop.OnClick(func() { a.stopRecording(user.ID) })
+		stop.OnClick(func() { a.stopRecording(user.Key()) })
 	})
 }
 
@@ -381,7 +417,6 @@ func (a *App) settingsTab(c *ui.Context, t *ui.Theme) {
 		ui.Column(c).FillWidth().Gap(14).Padding(0, 0, 4, 0).Children(func() {
 			ui.Text(c, "CONFIGURACIÓN").FontSize(14).Bold()
 
-
 			a.section(c, t, "Ventana",
 				"Comportamiento al cerrar la ventana principal.", func() {
 					ui.Checkbox(c.Key("minimize-to-tray"), &a.minimizeToTray, "Minimizar al cerrar").
@@ -403,10 +438,10 @@ func (a *App) settingsTab(c *ui.Context, t *ui.Theme) {
 				})
 
 			a.section(c, t, "Archivo de usuarios",
-				"Formato: «id alias true|false». Por defecto: ~/user_list.txt.", func() {
+				"Formato TOML con [[users]]. Por defecto: ~/users.toml.", func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						input := ui.TextInput(c.Key("user-list"), &a.userListDraft).
-							Label("Archivo de usuarios").Placeholder("~/user_list.txt").Grow(1)
+							Label("Archivo de usuarios").Placeholder("~/users.toml").Grow(1)
 						if input.Submitted() {
 							a.saveUserListPath()
 						}
@@ -423,11 +458,11 @@ func (a *App) settingsTab(c *ui.Context, t *ui.Theme) {
 					})
 				})
 
-			a.section(c, t, "Calidad por defecto",
-				"Se aplica a las grabaciones nuevas (por ejemplo sd1, sd2, best).", func() {
+			a.section(c, t, "Calidad de respaldo",
+				"Se usa solo si la plataforma no informa calidades. La calidad de cada usuario se elige en la lista.", func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						input := ui.TextInput(c.Key("quality"), &a.qualityDraft).
-							Label("Calidad por defecto").Placeholder("sd1").Width(220)
+							Label("Calidad de respaldo").Placeholder("sd1").Width(220)
 						if input.Submitted() {
 							a.saveQuality()
 						}
@@ -437,7 +472,7 @@ func (a *App) settingsTab(c *ui.Context, t *ui.Theme) {
 							save.Background(t.Surface).TextColor(t.TextMuted).Border(1, t.Border)
 						}
 						save.OnClick(a.saveQuality)
-						ui.Textf(c, "Calidad actual: %s", a.settings.Quality).FontSize(12).TextColor(t.TextMuted)
+						ui.Textf(c, "Calidad de respaldo actual: %s", a.settings.Quality).FontSize(12).TextColor(t.TextMuted)
 					})
 				})
 

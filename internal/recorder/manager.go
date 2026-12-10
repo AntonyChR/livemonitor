@@ -16,7 +16,7 @@ import (
 // Manager coordinates all active recording sessions.
 type Manager struct {
 	mu           sync.RWMutex
-	sessions     map[string]*Session
+	sessions     map[domain.UserKey]*Session
 	closing      bool
 	options      config.Settings
 	runner       ProcessRunner
@@ -34,7 +34,7 @@ func NewManager(
 		runner = NewRealProcessRunner()
 	}
 	return &Manager{
-		sessions: make(map[string]*Session),
+		sessions: make(map[domain.UserKey]*Session),
 		options:  options,
 		runner:   runner,
 		listener: listener,
@@ -49,43 +49,44 @@ func (m *Manager) UpdateSettings(options config.Settings) {
 	m.mu.Unlock()
 }
 
-// Has returns true if there is an active recording session for the given userID.
-func (m *Manager) Has(userID string) bool {
+// Has returns true if there is an active recording session for the given user.
+func (m *Manager) Has(key domain.UserKey) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	_, exists := m.sessions[userID]
+	_, exists := m.sessions[key]
 	return exists
 }
 
 // Get returns the session for a user if one is currently tracked.
-func (m *Manager) Get(userID string) (*Session, bool) {
+func (m *Manager) Get(key domain.UserKey) (*Session, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	sess, exists := m.sessions[userID]
+	sess, exists := m.sessions[key]
 	return sess, exists
 }
 
-// Start launches a new recording session for the given user.
-func (m *Manager) Start(user domain.UserConfig, liveURL string, origin domain.RecordingOrigin) (*Session, error) {
+// Start launches a new recording session for the given user and quality.
+func (m *Manager) Start(user domain.UserConfig, liveURL string, quality string, origin domain.RecordingOrigin) (*Session, error) {
+	key := user.Key()
 	m.mu.Lock()
 	if m.closing {
 		m.mu.Unlock()
 		return nil, errors.New("el gestor de grabaciones se está cerrando")
 	}
-	if _, exists := m.sessions[user.ID]; exists {
+	if _, exists := m.sessions[key]; exists {
 		m.mu.Unlock()
-		return nil, fmt.Errorf("ya existe una sesión activa para el usuario %s (%s)", user.Alias, user.ID)
+		return nil, fmt.Errorf("ya existe una sesión activa para el usuario %s (%s)", user.Alias, key)
 	}
 
 	var session *Session
-	session = NewSession(user, liveURL, origin, m.options, m.runner, m.listener, func() {
+	session = NewSession(user, liveURL, quality, origin, m.options, m.runner, m.listener, func() {
 		m.mu.Lock()
-		if current, exists := m.sessions[user.ID]; exists && current == session {
-			delete(m.sessions, user.ID)
+		if current, exists := m.sessions[key]; exists && current == session {
+			delete(m.sessions, key)
 		}
 		m.mu.Unlock()
 	})
-	m.sessions[user.ID] = session
+	m.sessions[key] = session
 	m.mu.Unlock()
 
 	go func() {
@@ -102,14 +103,14 @@ func (m *Manager) Start(user domain.UserConfig, liveURL string, origin domain.Re
 	return session, nil
 }
 
-// Stop initiates termination of an active recording for the given userID.
-func (m *Manager) Stop(userID string) error {
+// Stop initiates termination of an active recording for the given user.
+func (m *Manager) Stop(key domain.UserKey) error {
 	m.mu.RLock()
-	session, exists := m.sessions[userID]
+	session, exists := m.sessions[key]
 	m.mu.RUnlock()
 
 	if !exists {
-		return fmt.Errorf("no existe sesión activa para el usuario con ID %s", userID)
+		return fmt.Errorf("no existe sesión activa para el usuario %s", key)
 	}
 
 	session.Stop()

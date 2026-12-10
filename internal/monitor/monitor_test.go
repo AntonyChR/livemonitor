@@ -11,49 +11,72 @@ import (
 
 	"live-recorder/internal/config"
 	"live-recorder/internal/domain"
-	"live-recorder/internal/platform/douyin"
+	"live-recorder/internal/platform"
 	"live-recorder/internal/recorder"
 )
 
-// mockDouyinClient implements douyin.Client for monitor tests.
-type mockDouyinClient struct {
+// mockPlatformClient implements platform.Client for monitor tests.
+type mockPlatformClient struct {
+	platformID string
+	name       string
 	mu         sync.Mutex
-	statusMap  map[string]douyin.LiveStatus
+	statusMap  map[string]platform.LiveStatus
 	errorMap   map[string]error
 	liveURLs   map[string]string
 	queryCount map[string]int
+	qualities  []string
 }
 
-func newMockDouyinClient() *mockDouyinClient {
-	return &mockDouyinClient{
-		statusMap:  make(map[string]douyin.LiveStatus),
+func newMockPlatformClient() *mockPlatformClient {
+	return &mockPlatformClient{
+		platformID: "douyin",
+		name:       "Douyin",
+		statusMap:  make(map[string]platform.LiveStatus),
 		errorMap:   make(map[string]error),
 		liveURLs:   make(map[string]string),
 		queryCount: make(map[string]int),
+		qualities:  []string{"sd1"},
 	}
 }
 
-func (m *mockDouyinClient) GetLiveStatus(ctx context.Context, userID string) (douyin.LiveStatus, error) {
+func (m *mockPlatformClient) ID() string   { return m.platformID }
+func (m *mockPlatformClient) Name() string { return m.name }
+
+func (m *mockPlatformClient) ValidateUserID(userID string) error { return nil }
+
+func (m *mockPlatformClient) GetLiveStatus(ctx context.Context, userID string) (platform.LiveStatus, []string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.queryCount[userID]++
 
 	if err, ok := m.errorMap[userID]; ok && err != nil {
-		return douyin.LiveStatus{}, err
+		return platform.LiveStatus{}, nil, err
 	}
 	if status, ok := m.statusMap[userID]; ok {
-		return status, nil
+		return status, m.qualities, nil
 	}
-	return douyin.LiveStatus{Status: douyin.StatusOffline}, nil
+	return platform.LiveStatus{State: domain.LiveStateOffline}, m.qualities, nil
 }
 
-func (m *mockDouyinClient) GetLiveURL(ctx context.Context, roomID string) (string, error) {
+func (m *mockPlatformClient) GetLiveURL(ctx context.Context, userID string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if u, ok := m.liveURLs[roomID]; ok {
+	if u, ok := m.liveURLs[userID]; ok {
 		return u, nil
 	}
-	return "https://live.douyin.com/" + roomID, nil
+	return "https://live.douyin.com/" + userID, nil
+}
+
+func testKey(id string) domain.UserKey {
+	return domain.UserKey{Platform: "douyin", ID: id}
+}
+
+func testRegistry(client platform.Client) *platform.Registry {
+	registry, err := platform.NewRegistry("douyin", client)
+	if err != nil {
+		panic(err)
+	}
+	return registry
 }
 
 type mockRunner struct{}
@@ -139,17 +162,17 @@ type recordingStateListener struct {
 }
 
 func (l *recordingStateListener) OnRecordingStarted(info domain.RecordingSessionInfo) {
-	l.manager.UpdateRecordingState(info.UserID, domain.RecordingStateRecording, info.SessionID)
+	l.manager.UpdateRecordingState(info.UserKey(), domain.RecordingStateRecording, info.SessionID)
 }
 func (l *recordingStateListener) OnRecordingStopping(info domain.RecordingSessionInfo) {
-	l.manager.UpdateRecordingState(info.UserID, domain.RecordingStateStopping, info.SessionID)
+	l.manager.UpdateRecordingState(info.UserKey(), domain.RecordingStateStopping, info.SessionID)
 }
 func (l *recordingStateListener) OnRecordingStopped(info domain.RecordingSessionInfo) {
-	l.manager.UpdateRecordingState(info.UserID, domain.RecordingStateIdle, "")
+	l.manager.UpdateRecordingState(info.UserKey(), domain.RecordingStateIdle, "")
 	l.once.Do(func() { close(l.finalized) })
 }
 func (l *recordingStateListener) OnRecordingFailed(info domain.RecordingSessionInfo, reason string) {
-	l.manager.UpdateRecordingState(info.UserID, domain.RecordingStateFailed, "")
+	l.manager.UpdateRecordingState(info.UserKey(), domain.RecordingStateFailed, "")
 	l.manager.HandleRecordingFailed(info)
 	l.once.Do(func() { close(l.finalized) })
 }
@@ -165,8 +188,7 @@ type mockMonitorEventHandler struct {
 		err  error
 	}
 	liveEvents []struct {
-		user   domain.UserConfig
-		roomID string
+		user domain.UserConfig
 	}
 }
 
@@ -188,21 +210,20 @@ func (h *mockMonitorEventHandler) OnMonitorError(user domain.UserConfig, err err
 	}{user, err})
 }
 
-func (h *mockMonitorEventHandler) OnLiveDetected(user domain.UserConfig, roomID string) {
+func (h *mockMonitorEventHandler) OnLiveDetected(user domain.UserConfig) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.liveEvents = append(h.liveEvents, struct {
-		user   domain.UserConfig
-		roomID string
-	}{user, roomID})
+		user domain.UserConfig
+	}{user})
 }
 
 func TestUserMonitor_TransitionsAndErrors(t *testing.T) {
-	client := newMockDouyinClient()
-	client.statusMap["123"] = douyin.LiveStatus{Status: douyin.StatusOffline}
+	client := newMockPlatformClient()
+	client.statusMap["123"] = platform.LiveStatus{State: domain.LiveStateOffline}
 
 	handler := &mockMonitorEventHandler{}
-	user := domain.UserConfig{ID: "123", Alias: "Ana", ShouldRecord: true}
+	user := domain.UserConfig{Platform: "douyin", ID: "123", Alias: "Ana", ShouldRecord: true}
 	mon := NewUserMonitor(user, client, 20*time.Millisecond, nil)
 
 	// Initial Poll: Offline
@@ -213,15 +234,12 @@ func TestUserMonitor_TransitionsAndErrors(t *testing.T) {
 
 	// Transition to Live
 	client.mu.Lock()
-	client.statusMap["123"] = douyin.LiveStatus{Status: douyin.StatusLive, RoomID: "room999"}
+	client.statusMap["123"] = platform.LiveStatus{State: domain.LiveStateLive}
 	client.mu.Unlock()
 
 	mon.PollOnce(context.Background())
 	if mon.Status().LiveState != domain.LiveStateLive {
 		t.Errorf("expected live, got %s", mon.Status().LiveState)
-	}
-	if mon.Status().RoomID != "room999" {
-		t.Errorf("expected room999, got %s", mon.Status().RoomID)
 	}
 
 	// Platform error: must PRESERVE LiveStateLive (not set to offline!)
@@ -240,7 +258,7 @@ func TestUserMonitor_TransitionsAndErrors(t *testing.T) {
 	// Transition to Offline
 	client.mu.Lock()
 	client.errorMap["123"] = nil
-	client.statusMap["123"] = douyin.LiveStatus{Status: douyin.StatusOffline}
+	client.statusMap["123"] = platform.LiveStatus{State: domain.LiveStateOffline}
 	client.mu.Unlock()
 
 	mon.PollOnce(context.Background())
@@ -254,13 +272,13 @@ func TestUserMonitor_TransitionsAndErrors(t *testing.T) {
 }
 
 func TestMonitorManager_AutoRecordAndManualStart(t *testing.T) {
-	client := newMockDouyinClient()
+	client := newMockPlatformClient()
 	opts := config.DefaultSettings()
 	runner := &mockRunner{}
 	recorders := recorder.NewManager(opts, runner, nil)
 	handler := &mockMonitorEventHandler{}
 
-	manager := NewManager(client, recorders, 50*time.Millisecond, handler)
+	manager := NewManager(testRegistry(client), recorders, 50*time.Millisecond, handler)
 
 	user1 := domain.UserConfig{ID: "101", Alias: "Alice", ShouldRecord: true}
 	user2 := domain.UserConfig{ID: "102", Alias: "Bob", ShouldRecord: false}
@@ -275,70 +293,70 @@ func TestMonitorManager_AutoRecordAndManualStart(t *testing.T) {
 	// Wait for initial poll to complete
 	deadline := time.Now().Add(1 * time.Second)
 	for time.Now().Before(deadline) {
-		st, _ := manager.GetUserStatus("101")
+		st, _ := manager.GetUserStatus(testKey("101"))
 		if st.LiveState != domain.LiveStateUnknown {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	st1, err := manager.GetUserStatus("101")
+	st1, err := manager.GetUserStatus(testKey("101"))
 	if err != nil || st1.LiveState != domain.LiveStateOffline {
 		t.Errorf("expected offline initially, got %v (err: %v)", st1.LiveState, err)
 	}
 
 	// Make user1 live -> should trigger auto recording
 	client.mu.Lock()
-	client.statusMap["101"] = douyin.LiveStatus{Status: douyin.StatusLive, RoomID: "room101"}
+	client.statusMap["101"] = platform.LiveStatus{State: domain.LiveStateLive}
 	client.mu.Unlock()
 
 	// Wait for monitor loop to pick up live
 	deadline = time.Now().Add(1 * time.Second)
 	for time.Now().Before(deadline) {
-		st, _ := manager.GetUserStatus("101")
+		st, _ := manager.GetUserStatus(testKey("101"))
 		if st.LiveState == domain.LiveStateLive {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	st1, _ = manager.GetUserStatus("101")
+	st1, _ = manager.GetUserStatus(testKey("101"))
 	if st1.LiveState != domain.LiveStateLive {
 		t.Errorf("expected live state for user1, got %s", st1.LiveState)
 	}
 
 	// Make user2 live -> Bob has ShouldRecord = false, should NOT auto record
 	client.mu.Lock()
-	client.statusMap["102"] = douyin.LiveStatus{Status: douyin.StatusLive, RoomID: "room102"}
+	client.statusMap["102"] = platform.LiveStatus{State: domain.LiveStateLive}
 	client.mu.Unlock()
 
 	deadline = time.Now().Add(1 * time.Second)
 	for time.Now().Before(deadline) {
-		st, _ := manager.GetUserStatus("102")
+		st, _ := manager.GetUserStatus(testKey("102"))
 		if st.LiveState == domain.LiveStateLive {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	if recorders.Has("102") {
+	if recorders.Has(testKey("102")) {
 		t.Error("Bob should not have an active recording since autoRecord was false")
 	}
 
 	// Manual start for Bob (who is live)
-	sessionID, err := manager.StartRecording("102")
+	sessionID, err := manager.StartRecording(testKey("102"))
 	if err != nil {
 		t.Fatalf("unexpected error starting manual recording for Bob: %v", err)
 	}
 	if sessionID == "" {
 		t.Error("expected non-empty session ID")
 	}
-	if !recorders.Has("102") {
+	if !recorders.Has(testKey("102")) {
 		t.Error("expected active recording for Bob after manual start")
 	}
 
 	// Manual stop
-	err = manager.StopRecording("102")
+	err = manager.StopRecording(testKey("102"))
 	if err != nil {
 		t.Fatalf("unexpected error stopping recording: %v", err)
 	}
@@ -371,17 +389,17 @@ func TestStopRecordingEndsInIdle(t *testing.T) {
 	runner := newStopRaceRunner()
 	listener := &recordingStateListener{finalized: make(chan struct{})}
 	recorders := recorder.NewManager(opts, runner, listener)
-	manager := NewManager(newMockDouyinClient(), recorders, time.Second, &mockMonitorEventHandler{})
+	manager := NewManager(testRegistry(newMockPlatformClient()), recorders, time.Second, &mockMonitorEventHandler{})
 	listener.manager = manager
 
-	user := domain.UserConfig{ID: "400", Alias: "StopRace"}
+	user := domain.UserConfig{Platform: "douyin", ID: "400", Alias: "StopRace"}
 	manager.SyncUsers([]domain.UserConfig{user})
 
-	session, err := recorders.Start(user, "https://live.douyin.com/test", domain.RecordingOriginManual)
+	session, err := recorders.Start(user, "https://live.douyin.com/test", "sd1", domain.RecordingOriginManual)
 	if err != nil {
 		t.Fatalf("starting recording: %v", err)
 	}
-	manager.UpdateRecordingState(user.ID, domain.RecordingStateStarting, session.SessionID)
+	manager.UpdateRecordingState(user.Key(), domain.RecordingStateStarting, session.SessionID)
 	pipeline := <-runner.pipelines
 	listener.finalized = pipeline.stopped
 
@@ -389,7 +407,7 @@ func TestStopRecordingEndsInIdle(t *testing.T) {
 	// and its stop reports "stopped" instead of "failed".
 	deadline := time.Now().Add(time.Second)
 	for {
-		status, err := manager.GetUserStatus(user.ID)
+		status, err := manager.GetUserStatus(user.Key())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -402,7 +420,7 @@ func TestStopRecordingEndsInIdle(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
-	if err := manager.StopRecording(user.ID); err != nil {
+	if err := manager.StopRecording(user.Key()); err != nil {
 		t.Fatalf("stopping recording: %v", err)
 	}
 
@@ -412,7 +430,7 @@ func TestStopRecordingEndsInIdle(t *testing.T) {
 		t.Fatal("recording did not finalize before StopRecording returned")
 	}
 
-	status, err := manager.GetUserStatus(user.ID)
+	status, err := manager.GetUserStatus(user.Key())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,14 +440,14 @@ func TestStopRecordingEndsInIdle(t *testing.T) {
 }
 
 func TestRecordingRetrySucceeds(t *testing.T) {
-	client := newMockDouyinClient()
-	client.statusMap["500"] = douyin.LiveStatus{Status: douyin.StatusLive, RoomID: "room500"}
+	client := newMockPlatformClient()
+	client.statusMap["500"] = platform.LiveStatus{State: domain.LiveStateLive}
 
 	opts := config.DefaultSettings()
 	runner := &flakyRunner{failures: 1}
 	listener := &recordingStateListener{finalized: make(chan struct{})}
 	recorders := recorder.NewManager(opts, runner, listener)
-	manager := NewManager(client, recorders, 20*time.Millisecond, &mockMonitorEventHandler{})
+	manager := NewManager(testRegistry(client), recorders, 20*time.Millisecond, &mockMonitorEventHandler{})
 	listener.manager = manager
 	manager.SetRecordingRetryPolicy(2, 10*time.Millisecond)
 
@@ -443,7 +461,7 @@ func TestRecordingRetrySucceeds(t *testing.T) {
 
 	deadline := time.Now().Add(time.Second)
 	for {
-		status, err := manager.GetUserStatus("500")
+		status, err := manager.GetUserStatus(testKey("500"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -456,7 +474,7 @@ func TestRecordingRetrySucceeds(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	if _, err := manager.StartRecording("500"); err != nil {
+	if _, err := manager.StartRecording(testKey("500")); err != nil {
 		t.Fatalf("unexpected error starting recording: %v", err)
 	}
 
@@ -468,7 +486,7 @@ func TestRecordingRetrySucceeds(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	deadline = time.Now().Add(time.Second)
-	for !recorders.Has("500") {
+	for !recorders.Has(testKey("500")) {
 		if time.Now().After(deadline) {
 			t.Fatal("retried recording session was not created")
 		}
@@ -477,18 +495,18 @@ func TestRecordingRetrySucceeds(t *testing.T) {
 	if got := runner.attemptCount(); got != 2 {
 		t.Errorf("start attempts = %d, want 2", got)
 	}
-	_ = manager.StopRecording("500")
+	_ = manager.StopRecording(testKey("500"))
 }
 
 func TestRecordingRetryStopsAfterLimit(t *testing.T) {
-	client := newMockDouyinClient()
-	client.statusMap["501"] = douyin.LiveStatus{Status: douyin.StatusLive, RoomID: "room501"}
+	client := newMockPlatformClient()
+	client.statusMap["501"] = platform.LiveStatus{State: domain.LiveStateLive}
 
 	opts := config.DefaultSettings()
 	runner := &flakyRunner{failures: 100}
 	listener := &recordingStateListener{finalized: make(chan struct{})}
 	recorders := recorder.NewManager(opts, runner, listener)
-	manager := NewManager(client, recorders, 20*time.Millisecond, &mockMonitorEventHandler{})
+	manager := NewManager(testRegistry(client), recorders, 20*time.Millisecond, &mockMonitorEventHandler{})
 	listener.manager = manager
 	manager.SetRecordingRetryPolicy(2, 5*time.Millisecond)
 
@@ -502,7 +520,7 @@ func TestRecordingRetryStopsAfterLimit(t *testing.T) {
 
 	deadline := time.Now().Add(time.Second)
 	for {
-		status, err := manager.GetUserStatus("501")
+		status, err := manager.GetUserStatus(testKey("501"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -515,7 +533,7 @@ func TestRecordingRetryStopsAfterLimit(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	if _, err := manager.StartRecording("501"); err != nil {
+	if _, err := manager.StartRecording(testKey("501")); err != nil {
 		t.Fatalf("unexpected error starting recording: %v", err)
 	}
 
@@ -534,12 +552,12 @@ func TestRecordingRetryStopsAfterLimit(t *testing.T) {
 }
 
 func TestMonitorManager_IndependentMonitors(t *testing.T) {
-	client := newMockDouyinClient()
+	client := newMockPlatformClient()
 	opts := config.DefaultSettings()
 	recorders := recorder.NewManager(opts, &mockRunner{}, nil)
 	handler := &mockMonitorEventHandler{}
 
-	manager := NewManager(client, recorders, 50*time.Millisecond, handler)
+	manager := NewManager(testRegistry(client), recorders, 50*time.Millisecond, handler)
 
 	user1 := domain.UserConfig{ID: "201", Alias: "SlowFailing", ShouldRecord: false}
 	user2 := domain.UserConfig{ID: "202", Alias: "Working", ShouldRecord: false}
@@ -547,7 +565,7 @@ func TestMonitorManager_IndependentMonitors(t *testing.T) {
 	// User 201 has persistent network errors
 	client.mu.Lock()
 	client.errorMap["201"] = errors.New("platform error")
-	client.statusMap["202"] = douyin.LiveStatus{Status: douyin.StatusLive, RoomID: "room202"}
+	client.statusMap["202"] = platform.LiveStatus{State: domain.LiveStateLive}
 	client.mu.Unlock()
 
 	manager.SyncUsers([]domain.UserConfig{user1, user2})
@@ -560,31 +578,126 @@ func TestMonitorManager_IndependentMonitors(t *testing.T) {
 	// Wait for user 202 to be marked Live despite 201 failing
 	deadline := time.Now().Add(1 * time.Second)
 	for time.Now().Before(deadline) {
-		st, _ := manager.GetUserStatus("202")
+		st, _ := manager.GetUserStatus(testKey("202"))
 		if st.LiveState == domain.LiveStateLive {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	st2, _ := manager.GetUserStatus("202")
+	st2, _ := manager.GetUserStatus(testKey("202"))
 	if st2.LiveState != domain.LiveStateLive {
 		t.Errorf("user 202 should be live despite user 201 failing, got %s", st2.LiveState)
 	}
 
-	st1, _ := manager.GetUserStatus("201")
+	st1, _ := manager.GetUserStatus(testKey("201"))
 	if st1.LastQueryError == "" {
 		t.Error("user 201 should have query error recorded")
 	}
 }
 
+func TestMonitorManager_QualitySelection(t *testing.T) {
+	client := newMockPlatformClient()
+	client.qualities = []string{"sd1", "sd2"}
+	client.statusMap["700"] = platform.LiveStatus{State: domain.LiveStateLive}
+
+	opts := config.DefaultSettings()
+	recorders := recorder.NewManager(opts, &mockRunner{}, nil)
+	manager := NewManager(testRegistry(client), recorders, 20*time.Millisecond, &mockMonitorEventHandler{})
+	manager.SyncUsers([]domain.UserConfig{{Platform: "douyin", ID: "700", Alias: "Quality"}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	manager.Start(ctx)
+	defer manager.Stop()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		status, err := manager.GetUserStatus(testKey("700"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(status.AvailableQualities) > 0 {
+			if status.SelectedQuality != "sd1" {
+				t.Fatalf("default quality = %q, want sd1", status.SelectedQuality)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("qualities were not reported")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if err := manager.SetQuality(testKey("700"), "sd2"); err != nil {
+		t.Fatalf("SetQuality failed: %v", err)
+	}
+	status, _ := manager.GetUserStatus(testKey("700"))
+	if status.SelectedQuality != "sd2" {
+		t.Errorf("selected quality = %q, want sd2", status.SelectedQuality)
+	}
+	if err := manager.SetQuality(testKey("700"), "best"); err == nil {
+		t.Error("unsupported quality was accepted")
+	}
+
+	if _, err := manager.StartRecording(testKey("700")); err != nil {
+		t.Fatalf("StartRecording failed: %v", err)
+	}
+	session, ok := recorders.Get(testKey("700"))
+	if !ok {
+		t.Fatal("recording session was not created")
+	}
+	if session.Quality != "sd2" {
+		t.Errorf("session quality = %q, want sd2", session.Quality)
+	}
+	_ = manager.StopRecording(testKey("700"))
+}
+
+func TestMonitorManager_IdentityIsPlatformScoped(t *testing.T) {
+	douyinClient := newMockPlatformClient()
+	twitchClient := newMockPlatformClient()
+	twitchClient.platformID = "twitch"
+	twitchClient.name = "Twitch"
+
+	registry, err := platform.NewRegistry("douyin", douyinClient, twitchClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opts := config.DefaultSettings()
+	recorders := recorder.NewManager(opts, &mockRunner{}, nil)
+	manager := NewManager(registry, recorders, time.Second, &mockMonitorEventHandler{})
+
+	manager.SyncUsers([]domain.UserConfig{
+		{Platform: "douyin", ID: "42", Alias: "DouyinUser"},
+		{Platform: "twitch", ID: "42", Alias: "TwitchUser"},
+	})
+
+	if got := len(manager.GetAllUserStatuses()); got != 2 {
+		t.Fatalf("expected 2 platform-scoped users, got %d", got)
+	}
+
+	for _, key := range []domain.UserKey{
+		{Platform: "douyin", ID: "42"},
+		{Platform: "twitch", ID: "42"},
+	} {
+		status, err := manager.GetUserStatus(key)
+		if err != nil {
+			t.Fatalf("GetUserStatus(%s) failed: %v", key, err)
+		}
+		if status.Key() != key {
+			t.Errorf("status key = %s, want %s", status.Key(), key)
+		}
+	}
+}
+
 func TestMonitorManager_SyncUsersAttributeChangeDeadlock(t *testing.T) {
-	client := newMockDouyinClient()
+	client := newMockPlatformClient()
 	opts := config.DefaultSettings()
 	recorders := recorder.NewManager(opts, &mockRunner{}, nil)
 	handler := &mockMonitorEventHandler{}
 
-	manager := NewManager(client, recorders, 50*time.Millisecond, handler)
+	manager := NewManager(testRegistry(client), recorders, 50*time.Millisecond, handler)
 
 	user1 := domain.UserConfig{ID: "301", Alias: "OriginalAlias", ShouldRecord: false}
 	manager.SyncUsers([]domain.UserConfig{user1})
@@ -597,19 +710,19 @@ func TestMonitorManager_SyncUsersAttributeChangeDeadlock(t *testing.T) {
 	// Wait for initial poll to set user to offline
 	deadline := time.Now().Add(1 * time.Second)
 	for time.Now().Before(deadline) {
-		st, _ := manager.GetUserStatus("301")
+		st, _ := manager.GetUserStatus(testKey("301"))
 		if st.LiveState == domain.LiveStateOffline {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	st, err := manager.GetUserStatus("301")
+	st, err := manager.GetUserStatus(testKey("301"))
 	if err != nil || st.LiveState != domain.LiveStateOffline {
 		t.Fatalf("expected user to be offline, got %s (err: %v)", st.LiveState, err)
 	}
 
-	// Now simulate user_list.txt change: update alias and shouldRecord for existing offline user
+	// Now simulate a users file change: update alias and shouldRecord for existing offline user
 	user1Updated := domain.UserConfig{ID: "301", Alias: "UpdatedAlias", ShouldRecord: true}
 
 	done := make(chan struct{})
@@ -626,7 +739,7 @@ func TestMonitorManager_SyncUsersAttributeChangeDeadlock(t *testing.T) {
 	}
 
 	// Verify updated attributes
-	stUpdated, err := manager.GetUserStatus("301")
+	stUpdated, err := manager.GetUserStatus(testKey("301"))
 	if err != nil {
 		t.Fatalf("failed to get user status: %v", err)
 	}
@@ -640,7 +753,7 @@ func TestMonitorManager_SyncUsersAttributeChangeDeadlock(t *testing.T) {
 	// Also test SetAutoRecord on offline user to ensure no deadlock
 	doneSetAuto := make(chan struct{})
 	go func() {
-		_ = manager.SetAutoRecord("301", false)
+		_ = manager.SetAutoRecord(testKey("301"), false)
 		close(doneSetAuto)
 	}()
 

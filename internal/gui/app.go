@@ -31,14 +31,17 @@ type App struct {
 	userList       ui.ListState
 	settingsScroll ui.ScrollState
 
-	addOpen   bool
-	addAlias  string
-	addUserID string
-	addErr    string
-	adding    bool
+	addOpen     bool
+	addAlias    string
+	addUserID   string
+	addPlatform string
+	addErr      string
+	adding      bool
 
-	pendingRecording map[string]domain.RecordingState
-	pendingAuto      map[string]bool
+	platformNames    map[string]string
+	platformIDs      []string
+	pendingRecording map[domain.UserKey]domain.RecordingState
+	pendingAuto      map[domain.UserKey]bool
 
 	qualityDraft    string
 	userListDraft   string
@@ -58,13 +61,11 @@ func Run(ctx context.Context, service app.Service) error {
 
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:           "LiveMonitor",
-			Width:           1024,
-			Height:          600,
-			MinWidth:        1024,
-			MinHeight:       600,
-			//MaxWidth:        1024,
-			//MaxHeight:       600,
+			Title:     "LiveMonitor",
+			Width:     1280,
+			Height:    720,
+			MinWidth:  1280,
+			MinHeight: 720,
 			//DisableResize:   true,
 			BackgroundColor: "#000000",
 			Content:         ui.View(a.view),
@@ -90,20 +91,37 @@ func Run(ctx context.Context, service app.Service) error {
 
 func newApp(service app.Service, snapshot domain.GlobalStatus) *App {
 	settings := service.GetSettings()
+	platforms := service.Platforms()
+	platformNames := make(map[string]string, len(platforms))
+	platformIDs := make([]string, 0, len(platforms))
+	for _, info := range platforms {
+		platformNames[info.ID] = info.Name
+		platformIDs = append(platformIDs, info.ID)
+	}
 	sortUsers(snapshot.Users)
 	return &App{
 		service:          service,
 		theme:            metroTheme(),
 		status:           snapshot,
 		settings:         settings,
+		addPlatform:      settings.DefaultPlatform,
 		qualityDraft:     settings.Quality,
 		userListDraft:    settings.DefaultUserListFile,
 		retryCountDraft:  float64(settings.RecordingRetryCount),
 		retryDelayDraft:  float64(settings.RecordingRetryDelaySeconds),
 		minimizeToTray:   settings.MinimizeToTray,
-		pendingRecording: make(map[string]domain.RecordingState),
-		pendingAuto:      make(map[string]bool),
+		platformNames:    platformNames,
+		platformIDs:      platformIDs,
+		pendingRecording: make(map[domain.UserKey]domain.RecordingState),
+		pendingAuto:      make(map[domain.UserKey]bool),
 	}
+}
+
+func (a *App) platformName(id string) string {
+	if name, ok := a.platformNames[id]; ok && name != "" {
+		return name
+	}
+	return id
 }
 
 func (a *App) pump(ctx context.Context, events <-chan app.Event) {
@@ -145,27 +163,30 @@ func sortUsers(users []domain.UserStatus) {
 		if left != right {
 			return left < right
 		}
+		if users[i].Platform != users[j].Platform {
+			return users[i].Platform < users[j].Platform
+		}
 		return users[i].ID < users[j].ID
 	})
 }
 
 func (a *App) recordingStateFor(user domain.UserStatus) domain.RecordingState {
-	if state, ok := a.pendingRecording[user.ID]; ok {
+	if state, ok := a.pendingRecording[user.Key()]; ok {
 		return state
 	}
 	return user.RecordingState
 }
 
 func (a *App) autoRecordFor(user domain.UserStatus) bool {
-	if enabled, ok := a.pendingAuto[user.ID]; ok {
+	if enabled, ok := a.pendingAuto[user.Key()]; ok {
 		return enabled
 	}
 	return user.AutoRecordEnabled
 }
 
-func (a *App) sessionFor(userID string) (domain.RecordingSessionInfo, bool) {
+func (a *App) sessionFor(key domain.UserKey) (domain.RecordingSessionInfo, bool) {
 	for _, session := range a.status.ActiveRecordings {
-		if session.UserID == userID {
+		if session.UserKey() == key {
 			return session, true
 		}
 	}
@@ -180,15 +201,15 @@ func (a *App) setNotice(text string, isError bool) {
 // The methods below run on the main thread, from view callbacks. Slow work
 // goes to a goroutine and comes back through Window.Update.
 
-func (a *App) startRecording(userID string) {
-	if _, busy := a.pendingRecording[userID]; busy {
+func (a *App) startRecording(key domain.UserKey) {
+	if _, busy := a.pendingRecording[key]; busy {
 		return
 	}
-	a.pendingRecording[userID] = domain.RecordingStateStarting
+	a.pendingRecording[key] = domain.RecordingStateStarting
 	go func() {
-		_, err := a.service.StartRecording(context.Background(), userID)
+		_, err := a.service.StartRecording(context.Background(), key)
 		a.win.Update(func() {
-			delete(a.pendingRecording, userID)
+			delete(a.pendingRecording, key)
 			if err != nil {
 				a.setNotice("No se pudo iniciar la grabación: "+err.Error(), true)
 			}
@@ -197,15 +218,15 @@ func (a *App) startRecording(userID string) {
 	}()
 }
 
-func (a *App) stopRecording(userID string) {
-	if _, busy := a.pendingRecording[userID]; busy {
+func (a *App) stopRecording(key domain.UserKey) {
+	if _, busy := a.pendingRecording[key]; busy {
 		return
 	}
-	a.pendingRecording[userID] = domain.RecordingStateStopping
+	a.pendingRecording[key] = domain.RecordingStateStopping
 	go func() {
-		err := a.service.StopRecording(context.Background(), userID)
+		err := a.service.StopRecording(context.Background(), key)
 		a.win.Update(func() {
-			delete(a.pendingRecording, userID)
+			delete(a.pendingRecording, key)
 			if err != nil {
 				a.setNotice("No se pudo detener la grabación: "+err.Error(), true)
 			}
@@ -214,17 +235,32 @@ func (a *App) stopRecording(userID string) {
 	}()
 }
 
-func (a *App) setAutoRecord(userID string, enabled bool) {
-	if _, busy := a.pendingAuto[userID]; busy {
+func (a *App) setAutoRecord(key domain.UserKey, enabled bool) {
+	if _, busy := a.pendingAuto[key]; busy {
 		return
 	}
-	a.pendingAuto[userID] = enabled
+	a.pendingAuto[key] = enabled
 	go func() {
-		err := a.service.SetAutoRecord(context.Background(), userID, enabled)
+		err := a.service.SetAutoRecord(context.Background(), key, enabled)
 		a.win.Update(func() {
-			delete(a.pendingAuto, userID)
+			delete(a.pendingAuto, key)
 			if err != nil {
 				a.setNotice("No se pudo actualizar la grabación automática: "+err.Error(), true)
+			}
+		})
+		a.refresh()
+	}()
+}
+
+func (a *App) setQuality(key domain.UserKey, quality string) {
+	if quality == "" {
+		return
+	}
+	go func() {
+		err := a.service.SetQuality(context.Background(), key, quality)
+		a.win.Update(func() {
+			if err != nil {
+				a.setNotice("No se pudo actualizar la calidad: "+err.Error(), true)
 			}
 		})
 		a.refresh()
@@ -237,15 +273,19 @@ func (a *App) submitNewUser() {
 	}
 	alias := strings.TrimSpace(a.addAlias)
 	userID := strings.TrimSpace(a.addUserID)
-	if alias == "" || userID == "" {
-		a.addErr = "Alias y User ID son obligatorios."
+	platformID := strings.TrimSpace(a.addPlatform)
+	if platformID == "" {
+		platformID = a.settings.DefaultPlatform
+	}
+	if alias == "" || userID == "" || platformID == "" {
+		a.addErr = "Plataforma, Alias y User ID son obligatorios."
 		return
 	}
 
 	a.addErr = ""
 	a.adding = true
 	go func() {
-		err := a.service.AddUser(context.Background(), domain.UserConfig{ID: userID, Alias: alias})
+		err := a.service.AddUser(context.Background(), domain.UserConfig{Platform: platformID, ID: userID, Alias: alias})
 		a.win.Update(func() {
 			a.adding = false
 			if err != nil {
@@ -303,8 +343,8 @@ func (a *App) chooseUserListFile() {
 		DefaultPath: a.settings.DefaultUserListFile,
 		ButtonLabel: "Seleccionar",
 		Filters: []mygo.FileFilter{{
-			Name:       "Lista de usuarios",
-			Extensions: []string{"txt"},
+			Name:       "Usuarios TOML",
+			Extensions: []string{"toml"},
 		}},
 	})
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 type settingsFile struct {
 	OutputDirectory            string `json:"output_directory"`
 	Quality                    string `json:"quality"`
+	DefaultPlatform            string `json:"default_platform"`
 	UserListFile               string `json:"user_list_file"`
 	MinimizeToTray             bool   `json:"minimize_to_tray"`
 	RecordingRetryCount        *int   `json:"recording_retry_count,omitempty"`
@@ -71,6 +72,9 @@ func LoadSettings(path string) (Settings, bool, error) {
 	if value := strings.TrimSpace(stored.Quality); value != "" {
 		settings.Quality = value
 	}
+	if value := strings.TrimSpace(stored.DefaultPlatform); value != "" {
+		settings.DefaultPlatform = value
+	}
 	if value := strings.TrimSpace(stored.UserListFile); value != "" {
 		settings.DefaultUserListFile = ExpandHome(value)
 	}
@@ -94,6 +98,7 @@ func SaveSettings(path string, settings Settings) error {
 	data, err := json.MarshalIndent(settingsFile{
 		OutputDirectory:            settings.OutputDirectory,
 		Quality:                    settings.Quality,
+		DefaultPlatform:            settings.DefaultPlatform,
 		UserListFile:               settings.DefaultUserListFile,
 		MinimizeToTray:             settings.MinimizeToTray,
 		RecordingRetryCount:        &retryCount,

@@ -19,8 +19,10 @@ import (
 	config "live-recorder/internal/config"
 	gui "live-recorder/internal/gui"
 	logging "live-recorder/internal/logging"
+	platform "live-recorder/internal/platform"
 	desktop "live-recorder/internal/platform/desktop"
 	douyin "live-recorder/internal/platform/douyin"
+	tiktok "live-recorder/internal/platform/tiktok"
 	recorder "live-recorder/internal/recorder"
 )
 
@@ -29,7 +31,7 @@ const (
 	modeCLI = "cli"
 )
 
-var commitHash= ""
+var commitHash = ""
 
 func main() {
 	// single instance
@@ -60,7 +62,7 @@ func main() {
 
 	flag.StringVar(&modeFlag, "mode", modeUI, "Modo de ejecución: ui o cli")
 	flag.IntVar(&intervalFlag, "interval", 0, "Pausa en segundos después de cada ronda (por defecto 120)")
-	flag.StringVar(&userListFlag, "users", "", "Ruta al archivo user_list.txt")
+	flag.StringVar(&userListFlag, "users", "", "Ruta al archivo de usuarios TOML")
 	flag.StringVar(&outputDirFlag, "output", "", "Directorio de salida para los vídeos")
 	flag.StringVar(&qualityFlag, "quality", "", "Calidad de grabación (por defecto 'sd1')")
 	flag.BoolVar(&enableDesktopNotify, "notify", true, "Habilitar notificaciones de escritorio (notify-send)")
@@ -78,7 +80,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Parse positional arguments if provided (matching TS behavior: cmd [interval] [user_list])
+	// Parse positional arguments if provided (matching TS behavior: cmd [interval] [users.toml])
 	args := flag.Args()
 	if len(args) > 0 && intervalFlag == 0 {
 		parsedInterval, err := config.ParseInterval(args[0])
@@ -109,6 +111,9 @@ func main() {
 	}
 	if qualityFlag != "" {
 		settings.Quality = qualityFlag
+	}
+	if settings.DefaultPlatform == "" {
+		settings.DefaultPlatform = config.LegacyDefaultPlatform
 	}
 
 	if userListFlag != "" {
@@ -152,7 +157,7 @@ func main() {
 					"path", settings.DefaultUserListFile, "error", mkErr)
 				os.Exit(1)
 			}
-			if writeErr := os.WriteFile(settings.DefaultUserListFile, []byte("# id alias record\n"), 0644); writeErr != nil {
+			if writeErr := config.SaveUsersAtomic(settings.DefaultUserListFile, nil); writeErr != nil {
 				logger.Error("No se pudo crear el archivo de usuarios",
 					"path", settings.DefaultUserListFile, "error", writeErr)
 				os.Exit(1)
@@ -165,7 +170,7 @@ func main() {
 	}
 
 	// Read initial users
-	users, err := config.ReadUsersFromFile(settings.DefaultUserListFile)
+	users, err := config.ReadUsersFromFile(settings.DefaultUserListFile, settings.DefaultPlatform)
 	if err != nil {
 		logger.Error("Error al validar el archivo de usuarios al arrancar", "path", settings.DefaultUserListFile, "error", err)
 		os.Exit(1)
@@ -175,13 +180,33 @@ func main() {
 	rootCtx, rootCancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer rootCancel()
 
-	// Initialize platform client, runner, desktop notifier
-	client := douyin.NewClient(settings.RequestTimeout)
+	// Initialize platform clients, runner and desktop notifier. Adding a new
+	// platform only requires implementing platform.Client and registering it
+	// in this composition root.
+	registry, err := platform.NewRegistry(settings.DefaultPlatform,
+		douyin.NewClient(settings.RequestTimeout),
+		tiktok.NewClient(settings.RequestTimeout),
+	)
+	if err != nil {
+		logger.Error("Configuración de plataformas inválida", "error", err)
+		os.Exit(1)
+	}
+	for _, user := range users {
+		client, err := registry.ClientFor(user.Platform)
+		if err != nil {
+			logger.Error("Usuario con plataforma desconocida", "platform", user.Platform, "user_id", user.ID, "error", err)
+			os.Exit(1)
+		}
+		if err := client.ValidateUserID(user.ID); err != nil {
+			logger.Error("ID de usuario inválido", "platform", user.Platform, "user_id", user.ID, "error", err)
+			os.Exit(1)
+		}
+	}
 	runner := recorder.NewRealProcessRunner()
 	notifier := desktop.NewNotifier(settings.NotificationTimeout)
 
 	// Create and start application service
-	service := app.NewApplicationService(settings, client, runner, users)
+	service := app.NewApplicationService(settings, registry, runner, users)
 
 	// Domain event logs run in both modes.
 	eventCh, unsub, _ := service.Subscribe(rootCtx, 200)
@@ -228,7 +253,7 @@ func runCLI(ctx context.Context, service app.Service, settings config.Settings, 
 		case <-ticker.C:
 			iteration++
 			// Re-read user list file: on error, retain last valid configuration
-			reloadedUsers, err := config.ReadUsersFromFile(settings.DefaultUserListFile)
+			reloadedUsers, err := config.ReadUsersFromFile(settings.DefaultUserListFile, settings.DefaultPlatform)
 			if err != nil {
 				logger.Warn("Lista inválida o ilegible; se conserva la última configuración válida", "error", err)
 			} else {

@@ -18,16 +18,19 @@ type fakeService struct {
 }
 
 func (f *fakeService) GetGlobalStatus(context.Context) domain.GlobalStatus { return f.status }
-func (f *fakeService) GetUserStatus(context.Context, string) (domain.UserStatus, error) {
+func (f *fakeService) GetUserStatus(context.Context, domain.UserKey) (domain.UserStatus, error) {
 	return domain.UserStatus{}, nil
 }
-func (f *fakeService) SetAutoRecord(context.Context, string, bool) error { return nil }
-func (f *fakeService) StartRecording(context.Context, string) (string, error) {
+func (f *fakeService) SetAutoRecord(context.Context, domain.UserKey, bool) error { return nil }
+func (f *fakeService) SetQuality(context.Context, domain.UserKey, string) error {
+	return nil
+}
+func (f *fakeService) StartRecording(context.Context, domain.UserKey) (string, error) {
 	return "", nil
 }
-func (f *fakeService) StopRecording(context.Context, string) error { return nil }
-func (f *fakeService) StartMonitoring(context.Context) error       { return nil }
-func (f *fakeService) Shutdown(context.Context) error              { return nil }
+func (f *fakeService) StopRecording(context.Context, domain.UserKey) error { return nil }
+func (f *fakeService) StartMonitoring(context.Context) error               { return nil }
+func (f *fakeService) Shutdown(context.Context) error                      { return nil }
 func (f *fakeService) Subscribe(context.Context, int) (<-chan app.Event, func(), domain.GlobalStatus) {
 	ch := make(chan app.Event)
 	close(ch)
@@ -37,29 +40,34 @@ func (f *fakeService) ReloadUsers(context.Context, []domain.UserConfig) {}
 func (f *fakeService) AddUser(context.Context, domain.UserConfig) error { return nil }
 func (f *fakeService) GetSettings() config.Settings                     { return f.settings }
 func (f *fakeService) UpdateSettings(config.Settings) error             { return nil }
-func (f *fakeService) Summary() string                                  { return "ninguna" }
+func (f *fakeService) Platforms() []domain.PlatformInfo {
+	return []domain.PlatformInfo{{ID: "douyin", Name: "Douyin"}}
+}
+func (f *fakeService) DefaultPlatform() string { return "douyin" }
+func (f *fakeService) Summary() string         { return "ninguna" }
 
 func testApp() *App {
 	started := time.Now().Add(-75 * time.Second)
 	settings := config.DefaultSettings()
 	settings.OutputDirectory = "/tmp/recordings"
 	settings.Quality = "sd1"
-	settings.DefaultUserListFile = "/tmp/users.txt"
+	settings.DefaultUserListFile = "/tmp/users.toml"
 	settings.MinimizeToTray = true
 	settings.RecordingRetryCount = 4
 	settings.RecordingRetryDelaySeconds = 7
 	status := domain.GlobalStatus{
 		State: domain.BackendStateRunning,
 		Users: []domain.UserStatus{
-			{ID: "1001", Alias: "Gwen1", LiveState: domain.LiveStateLive,
+			{Platform: "douyin", ID: "1001", Alias: "Gwen1", LiveState: domain.LiveStateLive,
 				RecordingState: domain.RecordingStateRecording, AutoRecordEnabled: true},
-			{ID: "1002", Alias: "Gwen2", LiveState: domain.LiveStateOffline,
+			{Platform: "douyin", ID: "1002", Alias: "Gwen2", LiveState: domain.LiveStateOffline,
 				RecordingState: domain.RecordingStateIdle},
-			{ID: "1003", Alias: "Gwen3", LiveState: domain.LiveStateLive,
-				RecordingState: domain.RecordingStateIdle},
+			{Platform: "douyin", ID: "1003", Alias: "Gwen3", LiveState: domain.LiveStateLive,
+				RecordingState:     domain.RecordingStateIdle,
+				AvailableQualities: []string{"sd1", "sd2"}, SelectedQuality: "sd1"},
 		},
 		ActiveRecordings: []domain.RecordingSessionInfo{{
-			SessionID: "s1", UserID: "1001", Alias: "Gwen1",
+			SessionID: "s1", Platform: "douyin", UserID: "1001", Alias: "Gwen1",
 			State: domain.RecordingStateRecording, CreatedAt: started, StartedAt: &started,
 		}},
 		Timestamp: time.Now(),
@@ -71,7 +79,7 @@ func TestUsersTab(t *testing.T) {
 	a := testApp()
 	tt := ui.NewTester(a.view, 1024, 600)
 
-	for _, want := range []string{"Gwen1", "Gwen2", "Gwen3", "GRABANDO", "Live", "offline"} {
+	for _, want := range []string{"Gwen1", "Gwen2", "Gwen3", "GRABANDO", "Live", "offline", "CALIDAD", "sd1"} {
 		if !tt.HasText(want) {
 			t.Errorf("users tab does not show %q; texts: %q", want, tt.Texts())
 		}
@@ -87,8 +95,8 @@ func TestUsersTab(t *testing.T) {
 
 func TestIntermediateRecordingStates(t *testing.T) {
 	a := testApp()
-	a.pendingRecording["1003"] = domain.RecordingStateStarting
-	a.pendingRecording["1001"] = domain.RecordingStateStopping
+	a.pendingRecording[domain.UserKey{Platform: "douyin", ID: "1003"}] = domain.RecordingStateStarting
+	a.pendingRecording[domain.UserKey{Platform: "douyin", ID: "1001"}] = domain.RecordingStateStopping
 	tt := ui.NewTester(a.view, 1024, 600)
 
 	for _, want := range []string{"Iniciando…", "INICIANDO…", "Deteniendo…", "DETENIENDO…"} {
@@ -106,14 +114,14 @@ func TestSettingsTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"/tmp/recordings", "Archivo de usuarios", "Calidad por defecto", "Reintentos de grabación",
+		"/tmp/recordings", "Archivo de usuarios", "Calidad de respaldo", "Reintentos de grabación",
 		"Número de reintentos", "Segundos entre reintentos", "sd1",
 	} {
 		if !tt.HasText(want) {
 			t.Errorf("settings tab does not show %q; texts: %q", want, tt.Texts())
 		}
 	}
-	if field, ok := tt.AccessByRole(ui.RoleTextField, "Archivo de usuarios"); !ok || field.Value != "/tmp/users.txt" {
+	if field, ok := tt.AccessByRole(ui.RoleTextField, "Archivo de usuarios"); !ok || field.Value != "/tmp/users.toml" {
 		t.Errorf("user list field = %+v, found %v", field, ok)
 	}
 	if tray, ok := tt.AccessByRole(ui.RoleCheckBox, "Minimizar al cerrar"); !ok || !tray.Checked {
@@ -129,7 +137,7 @@ func TestSettingsScrollsWithNotice(t *testing.T) {
 	if err := tt.Click("Configuración"); err != nil {
 		t.Fatal(err)
 	}
-	before, ok := tt.AccessByRole(ui.RoleTextField, "Calidad por defecto")
+	before, ok := tt.AccessByRole(ui.RoleTextField, "Calidad de respaldo")
 	if !ok {
 		t.Fatal("quality field not found")
 	}
@@ -137,7 +145,7 @@ func TestSettingsScrollsWithNotice(t *testing.T) {
 	tt.Scroll(700, 420, 0, 220)
 	tt.Frame()
 
-	after, ok := tt.AccessByRole(ui.RoleTextField, "Calidad por defecto")
+	after, ok := tt.AccessByRole(ui.RoleTextField, "Calidad de respaldo")
 	if !ok {
 		t.Fatal("quality field not found after scrolling")
 	}

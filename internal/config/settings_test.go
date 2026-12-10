@@ -20,7 +20,10 @@ func TestLoadSettings_MissingUsesDefaults(t *testing.T) {
 	if settings.OutputDirectory != defaults.OutputDirectory || settings.Quality != defaults.Quality {
 		t.Errorf("unexpected defaults: %+v", settings)
 	}
-	if settings.DefaultUserListFile != filepath.Join(mustHome(t), "user_list.txt") {
+	if settings.DefaultPlatform != LegacyDefaultPlatform {
+		t.Errorf("default platform = %q, want %q", settings.DefaultPlatform, LegacyDefaultPlatform)
+	}
+	if settings.DefaultUserListFile != filepath.Join(mustHome(t), "users.toml") {
 		t.Errorf("default user list = %q", settings.DefaultUserListFile)
 	}
 	if settings.MinimizeToTray {
@@ -37,7 +40,8 @@ func TestSaveAndLoadSettings(t *testing.T) {
 	settings := DefaultSettings()
 	settings.OutputDirectory = "/tmp/videos"
 	settings.Quality = "best"
-	settings.DefaultUserListFile = "/tmp/users.txt"
+	settings.DefaultPlatform = "twitch"
+	settings.DefaultUserListFile = "/tmp/users.toml"
 	settings.MinimizeToTray = true
 	settings.RecordingRetryCount = 7
 	settings.RecordingRetryDelaySeconds = 12
@@ -51,7 +55,7 @@ func TestSaveAndLoadSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	for _, want := range []string{`"output_directory"`, `"quality"`, `"user_list_file"`, `"minimize_to_tray"`, `"recording_retry_count"`, `"recording_retry_delay_seconds"`, "/tmp/videos", "best", "/tmp/users.txt", "true"} {
+	for _, want := range []string{`"output_directory"`, `"quality"`, `"default_platform"`, `"user_list_file"`, `"minimize_to_tray"`, `"recording_retry_count"`, `"recording_retry_delay_seconds"`, "/tmp/videos", "best", "twitch", "/tmp/users.toml", "true"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("settings JSON does not contain %q:\n%s", want, text)
 		}
@@ -66,6 +70,7 @@ func TestSaveAndLoadSettings(t *testing.T) {
 	}
 	if loaded.OutputDirectory != settings.OutputDirectory ||
 		loaded.Quality != settings.Quality ||
+		loaded.DefaultPlatform != settings.DefaultPlatform ||
 		loaded.DefaultUserListFile != settings.DefaultUserListFile ||
 		loaded.MinimizeToTray != settings.MinimizeToTray ||
 		loaded.RecordingRetryCount != settings.RecordingRetryCount ||
@@ -87,10 +92,10 @@ func TestLoadSettings_InvalidJSON(t *testing.T) {
 func TestExpandHome(t *testing.T) {
 	home := mustHome(t)
 	cases := map[string]string{
-		"~/user_list.txt": filepath.Join(home, "user_list.txt"),
-		"~":               home,
-		"/tmp/list.txt":   "/tmp/list.txt",
-		"relative.txt":    "relative.txt",
+		"~/users.toml":  filepath.Join(home, "users.toml"),
+		"~":             home,
+		"/tmp/list.txt": "/tmp/list.txt",
+		"relative.txt":  "relative.txt",
 	}
 	for input, want := range cases {
 		if got := ExpandHome(input); got != want {

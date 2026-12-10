@@ -40,6 +40,7 @@ func (b BaseEvent) Timestamp() time.Time { return b.Time }
 // UserStatusChangedEvent is emitted whenever a user's streaming or recording status changes.
 type UserStatusChangedEvent struct {
 	BaseEvent
+	Platform string            `json:"platform"`
 	UserID   string            `json:"user_id"`
 	Alias    string            `json:"alias"`
 	Previous domain.UserStatus `json:"previous"`
@@ -81,9 +82,10 @@ type ConfigurationChangedEvent struct {
 // MonitorErrorEvent is emitted when an error occurs while polling a user's status.
 type MonitorErrorEvent struct {
 	BaseEvent
-	UserID string `json:"user_id"`
-	Alias  string `json:"alias"`
-	ErrorMsg  string `json:"error"`
+	Platform string `json:"platform"`
+	UserID   string `json:"user_id"`
+	Alias    string `json:"alias"`
+	ErrorMsg string `json:"error"`
 }
 
 func (m MonitorErrorEvent) Error() string {

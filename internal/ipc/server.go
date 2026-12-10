@@ -160,9 +160,18 @@ func (c Command) string() string {
 }
 
 type Req struct {
-	Type    Command `json:"type"`
-	UserdID string  `json:"user_id"`
-	AutoRecord bool `json:"auto_record"`
+	Type       Command `json:"type"`
+	Platform   string  `json:"platform"`
+	UserdID    string  `json:"user_id"`
+	AutoRecord bool    `json:"auto_record"`
+}
+
+func (u *UnixSocketServer) userKey(req Req) domain.UserKey {
+	platformID := req.Platform
+	if platformID == "" && u.appService != nil {
+		platformID = u.appService.DefaultPlatform()
+	}
+	return domain.UserKey{Platform: platformID, ID: req.UserdID}
 }
 
 func (u *UnixSocketServer) handleConn(conn net.Conn) {
@@ -204,16 +213,17 @@ Loop:
 					fmt.Printf("error writing in unix socket %s\n", err)
 				}
 			case SetAutoRecord:
-				err = u.appService.SetAutoRecord(context.Background(), req.UserdID, req.AutoRecord)
+				key := u.userKey(req)
+				err = u.appService.SetAutoRecord(context.Background(), key, req.AutoRecord)
 				if err != nil {
-					fmt.Printf("error setting autorecord for user%s, error %s\n", req.UserdID, err)
+					fmt.Printf("error setting autorecord for user %s, error %s\n", key, err)
 				}
 			case StartRecording:
-				if _, err := u.appService.StartRecording(context.Background(), req.UserdID); err != nil {
+				if _, err := u.appService.StartRecording(context.Background(), u.userKey(req)); err != nil {
 					fmt.Printf("error start recording %s\n", err)
 				}
 			case StopRecording:
-				if err = u.appService.StopRecording(context.Background(), req.UserdID); err != nil {
+				if err = u.appService.StopRecording(context.Background(), u.userKey(req)); err != nil {
 					fmt.Printf("error stop recording %s\n", err)
 				}
 			case Echo:
@@ -266,13 +276,14 @@ func (u *UnixSocketServer) ListenDomainEvents(eventCh <-chan app.Event) {
 			}
 			switch e := ev.(type) {
 			case app.UserStatusChangedEvent:
-				if e.Current.LiveState != e.Previous.LiveState || e.Current.RecordingState != e.Previous.RecordingState{
+				if e.Current.LiveState != e.Previous.LiveState || e.Current.RecordingState != e.Previous.RecordingState {
 					if e.Current.RecordingState != domain.RecordingStateRecording {
 						user := domain.UserStatus{
-							Alias: e.Current.Alias,
+							Platform:       e.Current.Platform,
+							Alias:          e.Current.Alias,
 							RecordingState: e.Current.RecordingState,
-							LiveState: e.Current.LiveState,
-							ID: e.Current.ID,
+							LiveState:      e.Current.LiveState,
+							ID:             e.Current.ID,
 						}
 						u.broadcast(domain.GlobalStatus{Users: []domain.UserStatus{user}})
 					}
@@ -291,6 +302,7 @@ func (u *UnixSocketServer) ListenDomainEvents(eventCh <-chan app.Event) {
 				var users []domain.UserStatus
 				for _, u := range e.Users {
 					users = append(users, domain.UserStatus{
+						Platform:          u.Platform,
 						ID:                u.ID,
 						Alias:             u.Alias,
 						AutoRecordEnabled: u.ShouldRecord,

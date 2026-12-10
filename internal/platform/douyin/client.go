@@ -3,23 +3,20 @@ package douyin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
-	"net"
 	"strconv"
 	"strings"
 	"syscall"
-	"errors"
 	"time"
-)
 
-// Client defines the interface for interacting with Douyin live stream APIs.
-type Client interface {
-	GetLiveStatus(ctx context.Context, userID string) (LiveStatus, error)
-	GetLiveURL(ctx context.Context, roomID string) (string, error)
-}
+	"live-recorder/internal/domain"
+	"live-recorder/internal/platform"
+)
 
 type douyinClient struct {
 	httpClient *http.Client
@@ -45,7 +42,7 @@ func WithBaseURL(baseURL string) ClientOption {
 }
 
 // NewClient creates a new Douyin client with given timeout and options.
-func NewClient(timeout time.Duration, opts ...ClientOption) Client {
+func NewClient(timeout time.Duration, opts ...ClientOption) platform.Client {
 	c := &douyinClient{
 		httpClient: &http.Client{Timeout: timeout},
 		baseURL:    "https://live.douyin.com",
@@ -55,6 +52,21 @@ func NewClient(timeout time.Duration, opts ...ClientOption) Client {
 		opt(c)
 	}
 	return c
+}
+
+// ID returns the stable platform identifier.
+func (c *douyinClient) ID() string { return "douyin" }
+
+// Name returns the human-readable platform name.
+func (c *douyinClient) Name() string { return "Douyin" }
+
+// ValidateUserID accepts the numeric IDs used by Douyin.
+func (c *douyinClient) ValidateUserID(userID string) error {
+	userID = strings.TrimSpace(userID)
+	if !isAllDigits(userID) {
+		return fmt.Errorf("el ID de usuario de Douyin debe contener solo dígitos")
+	}
+	return nil
 }
 
 func (c *douyinClient) applyHeaders(req *http.Request) {
@@ -96,29 +108,44 @@ func (c *douyinClient) doRequest(ctx context.Context, endpointURL string) ([]byt
 	return body, nil
 }
 
-// ParseLiveStatus parses the raw JSON response to extract the live status for a specific user.
-func ParseLiveStatus(body []byte, userID string) (LiveStatus, error) {
+// parsedLiveStatus is Douyin's internal result. RoomID never leaves this
+// package: it is only used to resolve the final page URL.
+type parsedLiveStatus struct {
+	Status platform.LiveStatus
+	RoomID string
+}
+
+// ParseLiveStatus parses the raw JSON response and returns the generic status.
+func ParseLiveStatus(body []byte, userID string) (platform.LiveStatus, error) {
+	parsed, err := parseLiveStatus(body, userID)
+	if err != nil {
+		return platform.LiveStatus{}, err
+	}
+	return parsed.Status, nil
+}
+
+func parseLiveStatus(body []byte, userID string) (parsedLiveStatus, error) {
 	var root map[string]any
 	if err := json.Unmarshal(body, &root); err != nil {
-		return LiveStatus{},  fmt.Errorf("respuesta de la API inválida: se esperaba un objeto: %s",err)
+		return parsedLiveStatus{}, fmt.Errorf("respuesta de la API inválida: se esperaba un objeto: %s", err)
 	}
 
 	statusCodeVal, ok := root["status_code"]
 	if !ok {
-		return LiveStatus{}, fmt.Errorf("respuesta de estado inválida: status_code ausente")
+		return parsedLiveStatus{}, fmt.Errorf("respuesta de estado inválida: status_code ausente")
 	}
 	statusCode, err := toInt(statusCodeVal)
-	if err != nil || statusCode != 0{
-		return LiveStatus{}, fmt.Errorf("respuesta de estado inválida")
+	if err != nil || statusCode != 0 {
+		return parsedLiveStatus{}, fmt.Errorf("respuesta de estado inválida")
 	}
 
 	dataVal, ok := root["data"]
 	if !ok {
-		return LiveStatus{}, fmt.Errorf("respuesta de estado inválida: data ausente")
+		return parsedLiveStatus{}, fmt.Errorf("respuesta de estado inválida: data ausente")
 	}
 	dataList, ok := dataVal.([]any)
 	if !ok {
-		return LiveStatus{}, fmt.Errorf("respuesta de estado inválida: data no es array")
+		return parsedLiveStatus{}, fmt.Errorf("respuesta de estado inválida: data no es array")
 	}
 
 	for _, entryVal := range dataList {
@@ -128,11 +155,11 @@ func ParseLiveStatus(body []byte, userID string) (LiveStatus, error) {
 		}
 		usersVal, ok := entry["user_live"]
 		if !ok {
-			return LiveStatus{}, fmt.Errorf("lista de usuarios inválida")
+			return parsedLiveStatus{}, fmt.Errorf("lista de usuarios inválida")
 		}
 		usersList, ok := usersVal.([]any)
 		if !ok {
-			return LiveStatus{}, fmt.Errorf("lista de usuarios inválida")
+			return parsedLiveStatus{}, fmt.Errorf("lista de usuarios inválida")
 		}
 
 		for _, itemVal := range usersList {
@@ -148,37 +175,67 @@ func ParseLiveStatus(body []byte, userID string) (LiveStatus, error) {
 
 			statusStr, err := extractStringOrInt(live, "live_status")
 			if err != nil {
-				return LiveStatus{}, fmt.Errorf("estado de directo desconocido: %w", err)
+				return parsedLiveStatus{}, fmt.Errorf("estado de directo desconocido: %w", err)
 			}
 
 			switch statusStr {
 			case "1":
 				roomID, err := extractIdentifier(live, "room_id_str", "room_id")
 				if err != nil {
-					return LiveStatus{}, fmt.Errorf("room_id inválido en respuesta: %w", err)
+					return parsedLiveStatus{}, fmt.Errorf("room_id inválido en respuesta: %w", err)
 				}
-				return LiveStatus{Status: StatusLive, RoomID: roomID}, nil
+				return parsedLiveStatus{
+					Status: platform.LiveStatus{State: domain.LiveStateLive},
+					RoomID: roomID,
+				}, nil
 			case "0":
-				return LiveStatus{Status: StatusOffline}, nil
+				return parsedLiveStatus{
+					Status: platform.LiveStatus{State: domain.LiveStateOffline},
+				}, nil
 			default:
-				return LiveStatus{}, fmt.Errorf("estado de directo desconocido: %s", statusStr)
+				return parsedLiveStatus{}, fmt.Errorf("estado de directo desconocido: %s", statusStr)
 			}
 		}
 	}
 
-	return LiveStatus{}, fmt.Errorf("la respuesta no contiene al usuario consultado")
+	return parsedLiveStatus{}, fmt.Errorf("la respuesta no contiene al usuario consultado")
 }
 
-func (c *douyinClient) GetLiveStatus(ctx context.Context, userID string) (LiveStatus, error) {
+func (c *douyinClient) fetchLiveStatus(ctx context.Context, userID string) (parsedLiveStatus, error) {
 	reqURL := fmt.Sprintf("%s/webcast/distribution/check_user_live_status/?user_ids=%s", c.baseURL, url.QueryEscape(userID))
 	body, err := c.doRequest(ctx, reqURL)
 	if err != nil {
-		return LiveStatus{}, err
+		return parsedLiveStatus{}, err
 	}
-	return ParseLiveStatus(body, userID)
+	return parseLiveStatus(body, userID)
 }
 
-func (c *douyinClient) GetLiveURL(ctx context.Context, roomID string) (string, error) {
+func (c *douyinClient) GetLiveStatus(ctx context.Context, userID string) (platform.LiveStatus, []string, error) {
+	parsed, err := c.fetchLiveStatus(ctx, userID)
+	if err != nil {
+		return platform.LiveStatus{}, nil, err
+	}
+	// TODO: obtain the real quality list from Douyin.
+	return parsed.Status, []string{"sd1"}, nil
+}
+
+// GetLiveURL resolves Douyin's page URL. The room ID is an internal Douyin
+// detail, so it is obtained here and never exposed through platform.LiveStatus.
+func (c *douyinClient) GetLiveURL(ctx context.Context, userID string) (string, error) {
+	parsed, err := c.fetchLiveStatus(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if parsed.Status.State != domain.LiveStateLive {
+		return "", fmt.Errorf("el usuario %s no está en directo", userID)
+	}
+	if parsed.RoomID == "" {
+		return "", fmt.Errorf("no se encontró room_id para el usuario %s", userID)
+	}
+	return c.getLiveURLByRoomID(ctx, parsed.RoomID)
+}
+
+func (c *douyinClient) getLiveURLByRoomID(ctx context.Context, roomID string) (string, error) {
 	params := url.Values{
 		"aid":                 {"6383"},
 		"app_name":            {"douyin_web"},
@@ -329,7 +386,7 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-func isConnectionError(err error) (string, bool){
+func isConnectionError(err error) (string, bool) {
 	// 1. Verificar errores específicos de red del sistema operativo
 	if errors.Is(err, syscall.ENETUNREACH) || // Red inalcanzable (sin Wi-Fi/datos)
 		errors.Is(err, syscall.EHOSTUNREACH) || // Host inalcanzable
@@ -340,7 +397,7 @@ func isConnectionError(err error) (string, bool){
 	// 2. Verificar errores de resolución DNS (común al perder internet)
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
-		return "dns error",true
+		return "dns error", true
 	}
 
 	// 3. Verificar error general de operación de red (dial / transporte)

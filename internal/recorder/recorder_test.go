@@ -139,10 +139,16 @@ func (p *mockPipeline) StopOrderly(pTimeout, fTimeout, tTimeout, kTimeout time.D
 
 // mockRunner implements ProcessRunner for tests.
 type mockRunner struct {
-	mode string
+	mode         string
+	mu           sync.Mutex
+	producerArgs []string
 }
 
 func (r *mockRunner) StartPipeline(producerArgs, consumerArgs []string) (ProcessPipeline, error) {
+	r.mu.Lock()
+	r.producerArgs = append([]string(nil), producerArgs...)
+	r.mu.Unlock()
+
 	if r.mode == "spawn-fails" {
 		return nil, errors.New("FFmpeg no disponible (prueba)")
 	}
@@ -179,6 +185,12 @@ func (r *mockRunner) StartPipeline(producerArgs, consumerArgs []string) (Process
 		consumer:       consumer,
 		progressBuffer: progress,
 	}, nil
+}
+
+func (r *mockRunner) ProducerArgs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.producerArgs...)
 }
 
 type mockListener struct {
@@ -225,13 +237,13 @@ func TestRecordingManager_SuccessfulSession(t *testing.T) {
 
 	user := domain.UserConfig{ID: "123", Alias: "Prueba", ShouldRecord: true}
 
-	session, err := manager.Start(user, "https://live.douyin.com/test", domain.RecordingOriginAuto)
+	session, err := manager.Start(user, "https://live.douyin.com/test", "worst", domain.RecordingOriginAuto)
 	if err != nil {
 		t.Fatalf("unexpected error starting session: %v", err)
 	}
 
 	// Verify duplicate session is rejected
-	_, errDuplicate := manager.Start(user, "https://live.douyin.com/test", domain.RecordingOriginAuto)
+	_, errDuplicate := manager.Start(user, "https://live.douyin.com/test", "worst", domain.RecordingOriginAuto)
 	if errDuplicate == nil {
 		t.Fatal("expected duplicate session to be rejected")
 	}
@@ -250,8 +262,13 @@ func TestRecordingManager_SuccessfulSession(t *testing.T) {
 	listener.mu.Unlock()
 
 	// Confirm session is no longer active
-	if manager.Has(user.ID) {
+	if manager.Has(user.Key()) {
 		t.Error("expected user session to be cleaned up")
+	}
+
+	args := runner.ProducerArgs()
+	if len(args) < 4 || args[0] != "streamlink" || args[3] != "worst" {
+		t.Errorf("unexpected producer args, quality was not propagated: %v", args)
 	}
 }
 
@@ -265,7 +282,7 @@ func TestRecordingManager_NoProgressWatchdog(t *testing.T) {
 	manager := NewManager(opts, runner, listener)
 
 	user := domain.UserConfig{ID: "123", Alias: "Prueba", ShouldRecord: true}
-	session, err := manager.Start(user, "https://live.douyin.com/test", domain.RecordingOriginAuto)
+	session, err := manager.Start(user, "https://live.douyin.com/test", "sd1", domain.RecordingOriginAuto)
 	if err != nil {
 		t.Fatalf("unexpected error starting session: %v", err)
 	}
@@ -294,7 +311,7 @@ func TestRecordingManager_StalledWatchdog(t *testing.T) {
 	manager := NewManager(opts, runner, listener)
 
 	user := domain.UserConfig{ID: "123", Alias: "Prueba", ShouldRecord: true}
-	session, err := manager.Start(user, "https://live.douyin.com/test", domain.RecordingOriginAuto)
+	session, err := manager.Start(user, "https://live.douyin.com/test", "sd1", domain.RecordingOriginAuto)
 	if err != nil {
 		t.Fatalf("unexpected error starting session: %v", err)
 	}
@@ -324,7 +341,7 @@ func TestRecordingManager_ConsumerFails(t *testing.T) {
 	manager := NewManager(opts, runner, listener)
 
 	user := domain.UserConfig{ID: "123", Alias: "Prueba", ShouldRecord: true}
-	session, err := manager.Start(user, "https://live.douyin.com/test", domain.RecordingOriginAuto)
+	session, err := manager.Start(user, "https://live.douyin.com/test", "sd1", domain.RecordingOriginAuto)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -335,7 +352,7 @@ func TestRecordingManager_ConsumerFails(t *testing.T) {
 		t.Fatal("session timed out")
 	}
 
-	if manager.Has(user.ID) {
+	if manager.Has(user.Key()) {
 		t.Error("expected failed session to be cleaned up")
 	}
 }
@@ -348,7 +365,7 @@ func TestRecordingManager_SpawnFails(t *testing.T) {
 	manager := NewManager(opts, runner, listener)
 
 	user := domain.UserConfig{ID: "123", Alias: "Prueba", ShouldRecord: true}
-	session, err := manager.Start(user, "https://live.douyin.com/test", domain.RecordingOriginAuto)
+	session, err := manager.Start(user, "https://live.douyin.com/test", "sd1", domain.RecordingOriginAuto)
 	if err != nil {
 		t.Fatalf("unexpected error starting session: %v", err)
 	}
@@ -359,7 +376,7 @@ func TestRecordingManager_SpawnFails(t *testing.T) {
 		t.Fatal("session timed out")
 	}
 
-	if manager.Has(user.ID) {
+	if manager.Has(user.Key()) {
 		t.Error("failed session should not be retained")
 	}
 
@@ -385,8 +402,8 @@ func TestRecordingManager_SummaryAndShutdown(t *testing.T) {
 	user1 := domain.UserConfig{ID: "1", Alias: "UserOne", ShouldRecord: true}
 	user2 := domain.UserConfig{ID: "2", Alias: "UserTwo", ShouldRecord: true}
 
-	_, _ = manager.Start(user1, "https://live.douyin.com/1", domain.RecordingOriginAuto)
-	_, _ = manager.Start(user2, "https://live.douyin.com/2", domain.RecordingOriginAuto)
+	_, _ = manager.Start(user1, "https://live.douyin.com/1", "sd1", domain.RecordingOriginAuto)
+	_, _ = manager.Start(user2, "https://live.douyin.com/2", "sd1", domain.RecordingOriginAuto)
 
 	time.Sleep(20 * time.Millisecond)
 	summary := manager.Summary()
@@ -403,7 +420,7 @@ func TestRecordingManager_SummaryAndShutdown(t *testing.T) {
 	}
 
 	// Verify cannot start new session after shutdown
-	_, err = manager.Start(user1, "https://live.douyin.com/1", domain.RecordingOriginAuto)
+	_, err = manager.Start(user1, "https://live.douyin.com/1", "sd1", domain.RecordingOriginAuto)
 	if err == nil {
 		t.Error("expected Start after Shutdown to fail")
 	}

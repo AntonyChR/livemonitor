@@ -14,10 +14,15 @@ import (
 	"live-recorder/internal/domain"
 )
 
+// LegacyDefaultPlatform is used when a user in the TOML file omits the
+// platform field.
+const LegacyDefaultPlatform = "douyin"
+
 // Settings holds all configurable parameters of the application.
 type Settings struct {
 	OutputDirectory                string        `json:"output_directory"`
 	Quality                        string        `json:"quality"`
+	DefaultPlatform                string        `json:"default_platform"`
 	DefaultUserListFile            string        `json:"default_user_list_file"`
 	SettingsFile                   string        `json:"-"`
 	MinimizeToTray                 bool          `json:"minimize_to_tray"`
@@ -46,7 +51,8 @@ func DefaultSettings() Settings {
 	return Settings{
 		OutputDirectory:                filepath.Join(homeDir, "solid", "videos"),
 		Quality:                        "sd1",
-		DefaultUserListFile:            filepath.Join(homeDir, "user_list.txt"),
+		DefaultPlatform:                LegacyDefaultPlatform,
+		DefaultUserListFile:            filepath.Join(homeDir, "users.toml"),
 		RecordingRetryCount:            3,
 		RecordingRetryDelaySeconds:     5,
 		RequestTimeout:                 30 * time.Second,
@@ -114,8 +120,14 @@ func SanitizeAlias(raw string) string {
 }
 
 // CreateOutputPath creates a unique, collisions-resistant destination path for recording.
-// Formatted with sanitized alias, user ID, UTC timestamp, and a short random hex token.
+// Formatted with sanitized platform, alias, user ID, UTC timestamp, and a short random hex token.
 func CreateOutputPath(directory string, user domain.UserConfig) string {
+	platform := strings.TrimSpace(user.Platform)
+	if platform == "" {
+		platform = LegacyDefaultPlatform
+	} else {
+		platform = SanitizeAlias(platform)
+	}
 	alias := SanitizeAlias(user.Alias)
 	now := time.Now().UTC()
 	// Format UTC ISO8601 with colons and dots replaced by dashes:
@@ -124,6 +136,6 @@ func CreateOutputPath(directory string, user domain.UserConfig) string {
 	timestamp = strings.ReplaceAll(timestamp, ":", "-")
 	timestamp = strings.ReplaceAll(timestamp, ".", "-")
 
-	filename := fmt.Sprintf("%s_%s_%s_%s.mp4", alias, user.ID, timestamp, randomHex(4))
+	filename := fmt.Sprintf("%s_%s_%s_%s_%s.mp4", platform, alias, user.ID, timestamp, randomHex(4))
 	return filepath.Join(directory, filename)
 }

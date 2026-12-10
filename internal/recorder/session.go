@@ -31,6 +31,7 @@ type Session struct {
 	User          domain.UserConfig
 	SessionID     string
 	LiveURL       string
+	Quality       string
 	OutputPath    string
 	Origin        domain.RecordingOrigin
 	CreatedAt     time.Time
@@ -62,6 +63,7 @@ func newSessionID() string {
 func NewSession(
 	user domain.UserConfig,
 	liveURL string,
+	quality string,
 	origin domain.RecordingOrigin,
 	options config.Settings,
 	runner ProcessRunner,
@@ -74,6 +76,7 @@ func NewSession(
 		User:         user,
 		SessionID:    newSessionID(),
 		LiveURL:      liveURL,
+		Quality:      quality,
 		OutputPath:   outputPath,
 		Origin:       origin,
 		CreatedAt:    now,
@@ -107,6 +110,7 @@ func (s *Session) Info() domain.RecordingSessionInfo {
 
 	return domain.RecordingSessionInfo{
 		SessionID:     s.SessionID,
+		Platform:      s.User.Platform,
 		UserID:        s.User.ID,
 		Alias:         s.User.Alias,
 		LiveURL:       s.LiveURL,
@@ -159,6 +163,7 @@ func (s *Session) infoLocked() domain.RecordingSessionInfo {
 	}
 	return domain.RecordingSessionInfo{
 		SessionID:     s.SessionID,
+		Platform:      s.User.Platform,
 		UserID:        s.User.ID,
 		Alias:         s.User.Alias,
 		LiveURL:       s.LiveURL,
@@ -216,11 +221,15 @@ func (s *Session) Run() error {
 		close(s.done)
 	}()
 
+	quality := s.Quality
+	if quality == "" {
+		quality = s.options.Quality
+	}
 	producerArgs := []string{
 		"streamlink",
 		"--stdout",
 		s.LiveURL,
-		s.options.Quality,
+		quality,
 	}
 
 	consumerArgs := []string{

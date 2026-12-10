@@ -47,9 +47,9 @@ func (l *EventLogger) handle(ev app.Event) {
 	case app.UserStatusChangedEvent:
 		if e.Current.LiveState == domain.LiveStateLive && e.Previous.LiveState != domain.LiveStateLive {
 			l.logger.Info("Usuario inició transmisión en directo",
+				"platform", e.Platform,
 				"alias", e.Alias,
 				"id", e.UserID,
-				"room_id", e.Current.RoomID,
 			)
 			if l.notifyEnabled && l.notifier != nil && e.Current.RecordingState != domain.RecordingStateRecording {
 				l.notifier.Notify(
