@@ -50,7 +50,7 @@ func DefaultSettings() Settings {
 	}
 	return Settings{
 		OutputDirectory:                filepath.Join(homeDir, "solid", "videos"),
-		Quality:                        "sd1",
+		Quality:                        "worst",
 		DefaultPlatform:                LegacyDefaultPlatform,
 		DefaultUserListFile:            filepath.Join(homeDir, "users.toml"),
 		RecordingRetryCount:            3,

@@ -64,7 +64,7 @@ func main() {
 	flag.IntVar(&intervalFlag, "interval", 0, "Pausa en segundos después de cada ronda (por defecto 120)")
 	flag.StringVar(&userListFlag, "users", "", "Ruta al archivo de usuarios TOML")
 	flag.StringVar(&outputDirFlag, "output", "", "Directorio de salida para los vídeos")
-	flag.StringVar(&qualityFlag, "quality", "", "Calidad de grabación (por defecto 'sd1')")
+	flag.StringVar(&qualityFlag, "quality", "", "Calidad de grabación (por defecto 'worst')")
 	flag.BoolVar(&enableDesktopNotify, "notify", true, "Habilitar notificaciones de escritorio (notify-send)")
 	flag.BoolVar(&version, "version", false, "versión de compilación")
 

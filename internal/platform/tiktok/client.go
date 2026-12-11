@@ -68,12 +68,13 @@ func (t *tiktokClient) GetLiveStatus(ctx context.Context, userID string) (platfo
 	if err != nil {
 		return platform.LiveStatus{}, nil, err
 	}
-	status, err := ParseLiveStatus(body, userID)
+	status,qualities, err := ParseLiveStatus(body, userID)
 	if err != nil {
 		return platform.LiveStatus{}, nil, err
 	}
-	// TODO: obtain the real quality list from TikTok.
-	return status, []string{"worst"}, nil
+	// TODO: validate playable streams
+
+	return status, qualities, nil
 }
 
 func (t *tiktokClient) GetLiveURL(ctx context.Context, userID string) (string, error) {
@@ -123,11 +124,7 @@ type Body struct {
 
 type Data struct {
 	User User `json:"user"`
-}
-
-type LiveRoom struct {
-	StreamData     string `json:"streamData"`
-	HevcStreamData string `json:"hevcStreamData"`
+	LiveRoom LiveRoom `json:"liveRoom"`
 }
 
 type User struct {
@@ -136,14 +133,38 @@ type User struct {
 	Signature string `json:"signature"`
 }
 
-func ParseLiveStatus(data []byte, userID string) (platform.LiveStatus, error) {
+type LiveRoom struct {
+	StreamData StreamData1 `json:"streamData"`
+	HevcStreamData HevcStreamData `json:"hevcStreamData"`
+}
+
+type StreamData1 struct {
+	PullData PullData `json:"pull_data"`
+}
+
+type PullData struct {
+	StreamData string `json:"stream_data"`
+}
+
+type HevcStreamData struct {
+	PullData PullData2 `json:"pull_data"`
+}
+
+type PullData2 struct {
+	StreamData string `json:"stream_data"`
+}
+
+
+func ParseLiveStatus(data []byte, userID string) (platform.LiveStatus,[]string, error) {
 	var b Body
 	if err := json.Unmarshal(data, &b); err != nil {
-		return platform.LiveStatus{}, fmt.Errorf("parsing error %s", err)
+		return platform.LiveStatus{},[]string{}, fmt.Errorf("parsing error %s", err)
 	}
-	status := domain.LiveStateOffline // por defecto se asume offline
-	if b.Data.User.Status == 2 {
-		status = domain.LiveStateLive
+	status := domain.LiveStateLive// por defecto se asume offline
+	if b.Data.User.Status != 2 {
+		return platform.LiveStatus{State: domain.LiveStateOffline}, []string{}, nil
 	}
-	return platform.LiveStatus{State: status}, nil
+
+	q := getQualities(b.Data.LiveRoom.StreamData.PullData.StreamData, b.Data.LiveRoom.HevcStreamData.PullData.StreamData)
+	return platform.LiveStatus{State: status}, q, nil
 }

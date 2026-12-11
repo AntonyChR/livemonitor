@@ -216,7 +216,7 @@ func (c *douyinClient) GetLiveStatus(ctx context.Context, userID string) (platfo
 		return platform.LiveStatus{}, nil, err
 	}
 	// TODO: obtain the real quality list from Douyin.
-	return parsed.Status, []string{"sd1"}, nil
+	return parsed.Status, []string{"sd1","worst", "best"}, nil
 }
 
 // GetLiveURL resolves Douyin's page URL. The room ID is an internal Douyin
