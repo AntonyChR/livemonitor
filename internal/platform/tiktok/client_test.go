@@ -39,7 +39,7 @@ func TestClientIdentityAndValidation(t *testing.T) {
 }
 
 func TestParseLiveStatus(t *testing.T) {
-	live, err := ParseLiveStatus([]byte(`{"data":{"user":{"status":2}}}`), "user")
+	live, _, err := ParseLiveStatus([]byte(`{"data":{"user":{"status":2}}}`), "user")
 	if err != nil {
 		t.Fatalf("ParseLiveStatus failed: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestParseLiveStatus(t *testing.T) {
 		t.Errorf("status = %s, want live", live.State)
 	}
 
-	offline, err := ParseLiveStatus([]byte(`{"data":{"user":{"status":0}}}`), "user")
+	offline, _, err := ParseLiveStatus([]byte(`{"data":{"user":{"status":0}}}`), "user")
 	if err != nil {
 		t.Fatalf("ParseLiveStatus failed: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestParseLiveStatus(t *testing.T) {
 		t.Errorf("status = %s, want offline", offline.State)
 	}
 
-	if _, err := ParseLiveStatus([]byte(`not-json`), "user"); err == nil {
+	if _, _, err := ParseLiveStatus([]byte(`not-json`), "user"); err == nil {
 		t.Error("invalid JSON was accepted")
 	}
 }

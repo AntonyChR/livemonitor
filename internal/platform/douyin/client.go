@@ -3,19 +3,17 @@ package douyin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+	"uuid"
 
-	"live-recorder/internal/domain"
-	"live-recorder/internal/platform"
+	domain "live-recorder/internal/domain"
+	platform "live-recorder/internal/platform"
 )
 
 type douyinClient struct {
@@ -62,14 +60,86 @@ func (c *douyinClient) Name() string { return "Douyin" }
 
 // ValidateUserID accepts the numeric IDs used by Douyin.
 func (c *douyinClient) ValidateUserID(userID string) error {
-	userID = strings.TrimSpace(userID)
-	if !isAllDigits(userID) {
-		return fmt.Errorf("el ID de usuario de Douyin debe contener solo dígitos")
-	}
 	return nil
 }
 
-func (c *douyinClient) applyHeaders(req *http.Request) {
+func (c *douyinClient) GetLiveStatus(ctx context.Context, userID string) (platform.LiveStatus, []string, error) {
+	parsed, err := c.fetchLiveStatus(ctx, userID)
+	if err != nil {
+		return platform.LiveStatus{}, nil, err
+	}
+
+	if parsed.Status.State != domain.LiveStateLive{
+		return parsed.Status,nil, nil
+	}
+
+	liveURL, err := c.getLiveURLByRoomID(ctx, parsed.RoomID)
+	if err != nil {
+		return platform.LiveStatus{}, nil, err
+	}
+	_, q, err := c.getQualities(ctx, liveURL)
+	if err != nil {
+		return platform.LiveStatus{}, nil, err
+	}
+	return parsed.Status, q, nil
+}
+
+func (c *douyinClient) GetLiveURL(ctx context.Context, userID string) (string, error) {
+	parsed, err := c.fetchLiveStatus(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if parsed.Status.State != domain.LiveStateLive {
+		return "", fmt.Errorf("el usuario %s no está en directo", userID)
+	}
+	if parsed.RoomID == "" {
+		return "", fmt.Errorf("no se encontró room_id para el usuario %s", userID)
+	}
+	return c.getLiveURLByRoomID(ctx, parsed.RoomID)
+}
+
+func (c *douyinClient) getQualities(ctx context.Context, liveUrl string) (platform.LiveStatus, []string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, liveUrl, nil)
+	if err != nil {
+		return platform.LiveStatus{}, nil, fmt.Errorf("error al construir solicitud: %w", err)
+	}
+
+	id := uuid.New()
+	nonce := strings.ReplaceAll(id.String(), "-", "")[0:21]
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:157.0) Gecko/20100101 Firefox/157.0")
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Connection", "keep-alive")
+	req.Header.Set("Cookie", fmt.Sprintf("__ac_nonce=%s", nonce))
+
+	resp, err := c.httpClient.Do(req)
+
+	if err != nil {
+		return platform.LiveStatus{}, nil, fmt.Errorf("error en solicitud HTTP: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return platform.LiveStatus{}, nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return platform.LiveStatus{}, nil, fmt.Errorf("error al leer respuesta: %w", err)
+	}
+
+	qualities, status, err := GetInitialStreamData(string(body))
+
+	if err != nil {
+		return platform.LiveStatus{}, nil, fmt.Errorf("error al extraer streams: %w", err)
+	}
+
+	if status != 2 {
+		return platform.LiveStatus{State: domain.LiveStateOffline}, nil, nil
+	}
+	return platform.LiveStatus{State: domain.LiveStateLive}, qualities, nil
+}
+
+func (c *douyinClient) applyBrowserHeaders(req *http.Request) {
 	req.Header.Set("accept", "application/json, text/plain, */*")
 	req.Header.Set("accept-language", "es-419,es;q=0.9,es-ES;q=0.8,en;q=0.7,en-GB;q=0.6,en-US;q=0.5,es-PE;q=0.4")
 	req.Header.Set("origin", "https://www.douyin.com")
@@ -89,7 +159,7 @@ func (c *douyinClient) doRequest(ctx context.Context, endpointURL string) ([]byt
 	if err != nil {
 		return nil, fmt.Errorf("error al construir solicitud: %w", err)
 	}
-	c.applyHeaders(req)
+	c.applyBrowserHeaders(req)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -113,15 +183,6 @@ func (c *douyinClient) doRequest(ctx context.Context, endpointURL string) ([]byt
 type parsedLiveStatus struct {
 	Status platform.LiveStatus
 	RoomID string
-}
-
-// ParseLiveStatus parses the raw JSON response and returns the generic status.
-func ParseLiveStatus(body []byte, userID string) (platform.LiveStatus, error) {
-	parsed, err := parseLiveStatus(body, userID)
-	if err != nil {
-		return platform.LiveStatus{}, err
-	}
-	return parsed.Status, nil
 }
 
 func parseLiveStatus(body []byte, userID string) (parsedLiveStatus, error) {
@@ -208,31 +269,6 @@ func (c *douyinClient) fetchLiveStatus(ctx context.Context, userID string) (pars
 		return parsedLiveStatus{}, err
 	}
 	return parseLiveStatus(body, userID)
-}
-
-func (c *douyinClient) GetLiveStatus(ctx context.Context, userID string) (platform.LiveStatus, []string, error) {
-	parsed, err := c.fetchLiveStatus(ctx, userID)
-	if err != nil {
-		return platform.LiveStatus{}, nil, err
-	}
-	// TODO: obtain the real quality list from Douyin.
-	return parsed.Status, []string{"sd1","worst", "best"}, nil
-}
-
-// GetLiveURL resolves Douyin's page URL. The room ID is an internal Douyin
-// detail, so it is obtained here and never exposed through platform.LiveStatus.
-func (c *douyinClient) GetLiveURL(ctx context.Context, userID string) (string, error) {
-	parsed, err := c.fetchLiveStatus(ctx, userID)
-	if err != nil {
-		return "", err
-	}
-	if parsed.Status.State != domain.LiveStateLive {
-		return "", fmt.Errorf("el usuario %s no está en directo", userID)
-	}
-	if parsed.RoomID == "" {
-		return "", fmt.Errorf("no se encontró room_id para el usuario %s", userID)
-	}
-	return c.getLiveURLByRoomID(ctx, parsed.RoomID)
 }
 
 func (c *douyinClient) getLiveURLByRoomID(ctx context.Context, roomID string) (string, error) {
@@ -384,27 +420,4 @@ func isAllDigits(s string) bool {
 		}
 	}
 	return true
-}
-
-func isConnectionError(err error) (string, bool) {
-	// 1. Verificar errores específicos de red del sistema operativo
-	if errors.Is(err, syscall.ENETUNREACH) || // Red inalcanzable (sin Wi-Fi/datos)
-		errors.Is(err, syscall.EHOSTUNREACH) || // Host inalcanzable
-		errors.Is(err, syscall.ECONNREFUSED) { // Conexión rechazada
-		return "OS error", true
-	}
-
-	// 2. Verificar errores de resolución DNS (común al perder internet)
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
-		return "dns error", true
-	}
-
-	// 3. Verificar error general de operación de red (dial / transporte)
-	var opErr *net.OpError
-	if errors.As(err, &opErr) && opErr.Op == "dial" {
-		return "dial net error", true
-	}
-
-	return "", false
 }

@@ -178,7 +178,7 @@ func (m *UserMonitor) PollOnce(ctx context.Context) {
 
 		m.status.LastQueryError = err.Error()
 
-		m.status.LiveState = domain.LiveStateOffline
+		m.status.LiveState = domain.LiveStateUnknown
 		curr := m.status
 		m.mu.Unlock()
 
