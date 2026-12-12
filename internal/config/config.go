@@ -121,7 +121,7 @@ func SanitizeAlias(raw string) string {
 
 // CreateOutputPath creates a unique, collisions-resistant destination path for recording.
 // Formatted with sanitized platform, alias, user ID, UTC timestamp, and a short random hex token.
-func CreateOutputPath(directory string, user domain.UserConfig) string {
+func CreateOutputPath(directory string, user domain.UserConfig, quality string) string {
 	platform := strings.TrimSpace(user.Platform)
 	if platform == "" {
 		platform = LegacyDefaultPlatform
@@ -136,6 +136,6 @@ func CreateOutputPath(directory string, user domain.UserConfig) string {
 	timestamp = strings.ReplaceAll(timestamp, ":", "-")
 	timestamp = strings.ReplaceAll(timestamp, ".", "-")
 
-	filename := fmt.Sprintf("%s_%s_%s_%s_%s.mp4", platform, alias, user.ID, timestamp, randomHex(4))
+	filename := fmt.Sprintf("%s_%s_%s_%s_%s_%s.mp4", platform, alias, quality, user.ID, timestamp, randomHex(3))
 	return filepath.Join(directory, filename)
 }
