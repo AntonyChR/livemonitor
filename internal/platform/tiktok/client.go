@@ -68,12 +68,10 @@ func (t *tiktokClient) GetLiveStatus(ctx context.Context, userID string) (platfo
 	if err != nil {
 		return platform.LiveStatus{}, nil, err
 	}
-	status,qualities, err := ParseLiveStatus(body, userID)
+	status,qualities, err := parseLiveStatus(body)
 	if err != nil {
 		return platform.LiveStatus{}, nil, err
 	}
-	// TODO: validate playable streams
-
 	return status, qualities, nil
 }
 
@@ -155,16 +153,24 @@ type PullData2 struct {
 }
 
 
-func ParseLiveStatus(data []byte, userID string) (platform.LiveStatus,[]string, error) {
+func parseLiveStatus(data []byte) (platform.LiveStatus,[]string, error) {
 	var b Body
 	if err := json.Unmarshal(data, &b); err != nil {
 		return platform.LiveStatus{},[]string{}, fmt.Errorf("parsing error %s", err)
 	}
-	status := domain.LiveStateLive// por defecto se asume offline
+	status := domain.LiveStateLive
 	if b.Data.User.Status != 2 {
 		return platform.LiveStatus{State: domain.LiveStateOffline}, []string{}, nil
 	}
 
-	q := getQualities(b.Data.LiveRoom.StreamData.PullData.StreamData, b.Data.LiveRoom.HevcStreamData.PullData.StreamData)
+	q := getQualities(
+		b.Data.LiveRoom.StreamData.PullData.StreamData, 
+		b.Data.LiveRoom.HevcStreamData.PullData.StreamData,
+	)
+
+	if len(q) == 0 {
+		q = []string{"worst", "best"}
+	}
+
 	return platform.LiveStatus{State: status}, q, nil
 }

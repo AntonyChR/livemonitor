@@ -114,7 +114,7 @@ func (c *douyinClient) getQualities(ctx context.Context, liveUrl string) (platfo
 	resp, err := c.httpClient.Do(req)
 
 	if err != nil {
-		return platform.LiveStatus{}, nil, fmt.Errorf("error en solicitud HTTP: %w", err)
+		return platform.LiveStatus{}, nil, fmt.Errorf("error en solicitud HTTP al obtener calidades disponibles: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -163,7 +163,7 @@ func (c *douyinClient) doRequest(ctx context.Context, endpointURL string) ([]byt
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("error en solicitud HTTP: %w", err)
+		return nil, fmt.Errorf("error en solicitud HTTP(%d): %w", resp.StatusCode, err)
 	}
 	defer resp.Body.Close()
 
@@ -258,8 +258,8 @@ func parseLiveStatus(body []byte, userID string) (parsedLiveStatus, error) {
 			}
 		}
 	}
-
-	return parsedLiveStatus{}, fmt.Errorf("la respuesta no contiene al usuario consultado")
+	offline := platform.LiveStatus{State: domain.LiveStateOffline}
+	return parsedLiveStatus{Status: offline}, nil 
 }
 
 func (c *douyinClient) fetchLiveStatus(ctx context.Context, userID string) (parsedLiveStatus, error) {
