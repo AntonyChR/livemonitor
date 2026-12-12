@@ -129,13 +129,7 @@ func CreateOutputPath(directory string, user domain.UserConfig, quality string) 
 		platform = SanitizeAlias(platform)
 	}
 	alias := SanitizeAlias(user.Alias)
-	now := time.Now().UTC()
-	// Format UTC ISO8601 with colons and dots replaced by dashes:
-	// 2006-01-02T15-04-05-000Z
-	timestamp := now.Format("2006-01-02T15-04-05.000Z")
-	timestamp = strings.ReplaceAll(timestamp, ":", "-")
-	timestamp = strings.ReplaceAll(timestamp, ".", "-")
-
-	filename := fmt.Sprintf("%s_%s_%s_%s_%s_%s.mp4", platform, alias, quality, user.ID, timestamp, randomHex(3))
+	timestamp := time.Now().Format("06-01-02-15-04")
+	filename := fmt.Sprintf("%s_%s_%s_%s_%s_%s.mp4", platform, alias,user.ID, timestamp, randomHex(2), quality)
 	return filepath.Join(directory, filename)
 }
