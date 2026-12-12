@@ -71,7 +71,7 @@ func NewSession(
 	onFinish func(),
 ) *Session {
 	now := time.Now()
-	outputPath := config.CreateOutputPath(options.OutputDirectory, user)
+	outputPath := config.CreateOutputPath(options.OutputDirectory, user, quality)
 	return &Session{
 		User:         user,
 		SessionID:    newSessionID(),
@@ -241,7 +241,8 @@ func (s *Session) Run() error {
 		"-progress", "pipe:1",
 		"-i", "pipe:0",
 		"-c", "copy",
-		"-movflags", "+faststart",
+		//"-movflags", "+faststart",
+		"-movflags", "+frag_keyframe+empty_moov+default_base_moof",
 		s.OutputPath,
 	}
 
