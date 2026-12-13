@@ -77,6 +77,10 @@ func (c *douyinClient) GetLiveStatus(ctx context.Context, userID string) (platfo
 	if err != nil {
 		return platform.LiveStatus{}, nil, err
 	}
+
+	if liveURL == "" {
+		return platform.LiveStatus{State: domain.LiveStateOffline}, nil, nil
+	}
 	_, q, err := c.getQualities(ctx, liveURL)
 	if err != nil {
 		return platform.LiveStatus{}, nil, err
@@ -163,7 +167,7 @@ func (c *douyinClient) doRequest(ctx context.Context, endpointURL string) ([]byt
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("error en solicitud HTTP(%d): %w", resp.StatusCode, err)
+		return nil, fmt.Errorf("error en solicitud HTTP(%d): %w", err)
 	}
 	defer resp.Body.Close()
 
