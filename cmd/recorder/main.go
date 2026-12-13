@@ -32,25 +32,29 @@ const (
 )
 
 var commitHash = ""
+var runningMode = "debug" 
 
 func main() {
-	// single instance
-	lockPath := filepath.Join(os.TempDir(), "livemonitor.lock")
-	fileLock := flock.New(lockPath)
-	locked, err := fileLock.TryLock()
 
-	if err != nil {
-		fmt.Printf("Error al verificar el bloqueo: %v\n", err)
-		os.Exit(1)
+	isInDebug := runningMode == "debug"
+	if !isInDebug {
+		lockPath := filepath.Join(os.TempDir(), "livemonitor.lock")
+		fileLock := flock.New(lockPath)
+		locked, err := fileLock.TryLock()
+
+		if err != nil {
+			fmt.Printf("Error al verificar el bloqueo: %v\n", err)
+			os.Exit(1)
+		}
+
+		if !locked {
+			fmt.Println("La aplicación ya se está ejecutando en otra instancia.")
+			os.Exit(1)
+		}
+		defer fileLock.Unlock()
 	}
 
-	if !locked {
-		fmt.Println("La aplicación ya se está ejecutando en otra instancia.")
-		os.Exit(1)
-	}
-	defer fileLock.Unlock()
-
-	logger := logging.SetupLogger(os.Stdout, slog.LevelInfo)
+	logger := logging.SetupLogger(os.Stdout, slog.LevelInfo, isInDebug)
 
 	var modeFlag string
 	var intervalFlag int

@@ -2,19 +2,25 @@
 
 COMMIT_HASH := $(shell git rev-parse --short HEAD)
 
-BINARY_NAME=bin/livemonitor
+DEBUG_BINARY_NAME=build/debug/monitor
+RELEASE_BINARY_NAME=build/release/monitor
 
 all: build
 
 build:
-	@mkdir -p bin
-	go build -ldflags="-X 'main.commitHash=$(COMMIT_HASH)'" -o $(BINARY_NAME) ./cmd/recorder
+	@mkdir -p build/debug
+	go build -v -ldflags="-X 'main.commitHash=$(COMMIT_HASH)'" -o $(DEBUG_BINARY_NAME) ./cmd/recorder
 
-install: build
-	cp ./$(BINARY_NAME) ~/apps/monitor
+build-release:
+	@mkdir -p build/release
+	go build -v -ldflags="-X 'main.commitHash=$(COMMIT_HASH)' -X 'main.runningMode=release'" -o $(RELEASE_BINARY_NAME) ./cmd/recorder
+
+
+install: build-release
+	cp ./$(RELEASE_BINARY_NAME) ~/apps/monitor
 
 run: build
-	./$(BINARY_NAME) -users ./user_list.txt
+	./$(DEBUG_BINARY_NAME) -users ~/users.toml
 
 test:
 	go test -v ./...
