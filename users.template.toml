@@ -11,7 +11,7 @@ should_record = false
 platform = "douyin"
 
 [[users]]
-id = "110404486053507"
+id = "1104044386053507"
 alias = "user3"
 should_record = false
 platform = "douyin"

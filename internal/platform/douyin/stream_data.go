@@ -1,6 +1,7 @@
 package douyin
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,8 +34,6 @@ var qualityWeights = map[string]float64{
 }
 
 var (
-	// Equivalente a /self\.__pace_f\.push\(\[\d+,("\w+:.+?")]\)<\/script>/gs
-	// (?s) = flag "s" de JS (el punto también coincide con saltos de línea).
 	paceFRegex = regexp.MustCompile(`(?s)self\.__pace_f\.push\(\[\d+,("\w+:.+?")\]\)</script>`)
 
 	// Equivalente a /\w+:/g
@@ -86,13 +85,16 @@ func sortByWeight(arr []string, weights map[string]float64) []string {
 	return sorted
 }
 
-func GetInitialStreamData(respContent string) ([]string, int, error) {
-	matches := paceFRegex.FindAllStringSubmatch(respContent, -1)
+var STATE = []byte("state")
+var STREAM_STORE= []byte("streamStore")
 
-	var n []string
+func GetInitialStreamData(respContent []byte) ([]string, int, error) {
+	matches := paceFRegex.FindAllSubmatch(respContent, -1)
+
+	var n [][]byte
 	for _, m := range matches {
 		item := m[1]
-		if strings.Contains(item, "state") && strings.Contains(item, "streamStore") {
+		if bytes.Contains(item, STATE) && bytes.Contains(item, STREAM_STORE) {
 			n = append(n, item)
 		}
 	}
@@ -102,11 +104,11 @@ func GetInitialStreamData(respContent string) ([]string, int, error) {
 	}
 
 	// Tomar el último elemento y limpiarlo
-	cleanTxt := keyPrefixRegex.ReplaceAllString(n[len(n)-1], "")
+	cleanTxt := keyPrefixRegex.ReplaceAll(n[len(n)-1], []byte{})
 
 	// Parsear el string anidado
 	var nestedData string
-	if err := json.Unmarshal([]byte(cleanTxt), &nestedData); err != nil {
+	if err := json.Unmarshal(cleanTxt, &nestedData); err != nil {
 		return nil,0, fmt.Errorf("parseando string anidado: %w", err)
 	}
 

@@ -25,7 +25,7 @@ func TestParseLiveStatus(t *testing.T) {
 				}
 			]
 		}`
-		parsed, err := parseLiveStatus([]byte(jsonResp), "222")
+		parsed, err := ParseLiveStatus([]byte(jsonResp), "222")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -41,8 +41,8 @@ func TestParseLiveStatus(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected public parse error: %v", err)
 		}
-		if status.State != domain.LiveStateLive {
-			t.Errorf("expected public status live, got %s", status.State)
+		if status.Status.State!= domain.LiveStateLive {
+			t.Errorf("expected public status live, got %s", status.Status.State)
 		}
 	})
 
@@ -61,8 +61,8 @@ func TestParseLiveStatus(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if status.State != domain.LiveStateOffline {
-			t.Errorf("expected status offline, got %s", status.State)
+		if status.Status.State!= domain.LiveStateOffline {
+			t.Errorf("expected status offline, got %s", status.Status.State)
 		}
 
 		invalidBodies := []string{

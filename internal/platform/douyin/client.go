@@ -131,7 +131,7 @@ func (c *douyinClient) getQualities(ctx context.Context, liveUrl string) (platfo
 		return platform.LiveStatus{}, nil, fmt.Errorf("error al leer respuesta: %w", err)
 	}
 
-	qualities, status, err := GetInitialStreamData(string(body))
+	qualities, status, err := GetInitialStreamData(body)
 
 	if err != nil {
 		return platform.LiveStatus{}, nil, fmt.Errorf("error al extraer streams: %w", err)
@@ -167,7 +167,7 @@ func (c *douyinClient) doRequest(ctx context.Context, endpointURL string) ([]byt
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("error en solicitud HTTP(%d): %w", err)
+		return nil, fmt.Errorf("error en solicitud HTTP: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -189,7 +189,7 @@ type parsedLiveStatus struct {
 	RoomID string
 }
 
-func parseLiveStatus(body []byte, userID string) (parsedLiveStatus, error) {
+func ParseLiveStatus(body []byte, userID string) (parsedLiveStatus, error) {
 	var root map[string]any
 	if err := json.Unmarshal(body, &root); err != nil {
 		return parsedLiveStatus{}, fmt.Errorf("respuesta de la API inválida: se esperaba un objeto: %s", err)
@@ -272,7 +272,7 @@ func (c *douyinClient) fetchLiveStatus(ctx context.Context, userID string) (pars
 	if err != nil {
 		return parsedLiveStatus{}, err
 	}
-	return parseLiveStatus(body, userID)
+	return ParseLiveStatus(body, userID)
 }
 
 func (c *douyinClient) getLiveURLByRoomID(ctx context.Context, roomID string) (string, error) {

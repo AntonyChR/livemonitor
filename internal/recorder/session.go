@@ -241,7 +241,6 @@ func (s *Session) Run() error {
 		"-progress", "pipe:1",
 		"-i", "pipe:0",
 		"-c", "copy",
-		//"-movflags", "+faststart",
 		"-movflags", "+frag_keyframe+empty_moov+default_base_moof",
 		s.OutputPath,
 	}
@@ -289,10 +288,11 @@ func (s *Session) Run() error {
 				var elapsed time.Duration
 				var limit time.Duration
 
-				if curState == domain.RecordingStateStarting {
+				switch curState{
+				case domain.RecordingStateStarting:
 					elapsed = now.Sub(s.CreatedAt)
 					limit = s.options.StartupTimeout
-				} else if curState == domain.RecordingStateRecording {
+				case domain.RecordingStateRecording:
 					elapsed = now.Sub(s.LastProgress)
 					limit = s.options.InactivityTimeout
 				}
