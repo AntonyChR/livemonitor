@@ -29,6 +29,7 @@ import (
 const (
 	modeUI  = "ui"
 	modeCLI = "cli"
+	modeInteractiveCLI= "cli-int"
 )
 
 var commitHash = ""
@@ -64,7 +65,7 @@ func main() {
 	var enableDesktopNotify bool
 	var version bool
 
-	flag.StringVar(&modeFlag, "mode", modeUI, "Modo de ejecución: ui o cli")
+	flag.StringVar(&modeFlag, "mode", modeCLI, "Modo de ejecución: ui, cli o int-cli")
 	flag.IntVar(&intervalFlag, "interval", 0, "Pausa en segundos después de cada ronda (por defecto 120)")
 	flag.StringVar(&userListFlag, "users", "", "Ruta al archivo de usuarios TOML")
 	flag.StringVar(&outputDirFlag, "output", "", "Directorio de salida para los vídeos")
@@ -224,13 +225,16 @@ func main() {
 	}
 
 	ok := true
-	if modeFlag == modeUI {
+	switch modeFlag{
+	case modeUI:
 		if err := gui.Run(rootCtx, service); err != nil {
 			logger.Error("La interfaz gráfica finalizó con error", "error", err)
 			ok = false
 		}
-	} else {
+	case modeCLI:
 		runCLI(rootCtx, service, settings, logger)
+	case modeInteractiveCLI:
+
 	}
 
 	if !shutdownService(service, logger) {

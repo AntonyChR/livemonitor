@@ -151,7 +151,7 @@ func (m *Manager) Summary() string {
 		}
 	}
 
-	return fmt.Sprintf("%s", strings.Join(descriptions, ", "))
+	return strings.Join(descriptions, ", ")
 }
 
 // ActiveSessions returns a list of snapshots of currently active sessions.
