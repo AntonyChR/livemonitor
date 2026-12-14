@@ -15,8 +15,6 @@ import (
 	"live-recorder/internal/domain"
 )
 
-// App is the state of the native window. It lives for the whole session and
-// is read by the view on the main thread.
 type App struct {
 	service  app.Service
 	win      *mygo.Window
@@ -54,7 +52,6 @@ type App struct {
 	noticeErr bool
 }
 
-// Run shows the native application window and blocks until it closes.
 func Run(ctx context.Context, service app.Service) error {
 	events, unsubscribe, snapshot := service.Subscribe(ctx, 256)
 	a := newApp(service, snapshot)
@@ -68,6 +65,7 @@ func Run(ctx context.Context, service app.Service) error {
 			MinHeight: 720,
 			//DisableResize:   true,
 			BackgroundColor: "#000000",
+			
 			Content:         ui.View(a.view),
 		})
 		a.win.OnClose(a.handleWindowClose)
