@@ -163,12 +163,14 @@ type recordingStateListener struct {
 
 func (l *recordingStateListener) OnRecordingStarted(info domain.RecordingSessionInfo) {
 	l.manager.UpdateRecordingState(info.UserKey(), domain.RecordingStateRecording, info.SessionID)
+	l.manager.HandleRecordingConfirmed(info.UserKey())
 }
 func (l *recordingStateListener) OnRecordingStopping(info domain.RecordingSessionInfo) {
 	l.manager.UpdateRecordingState(info.UserKey(), domain.RecordingStateStopping, info.SessionID)
 }
 func (l *recordingStateListener) OnRecordingStopped(info domain.RecordingSessionInfo) {
 	l.manager.UpdateRecordingState(info.UserKey(), domain.RecordingStateIdle, "")
+	l.manager.HandleRecordingEnded(info)
 	l.once.Do(func() { close(l.finalized) })
 }
 func (l *recordingStateListener) OnRecordingFailed(info domain.RecordingSessionInfo, reason string) {
@@ -436,6 +438,12 @@ func TestStopRecordingEndsInIdle(t *testing.T) {
 	}
 	if status.RecordingState != domain.RecordingStateIdle {
 		t.Errorf("recording state after stop = %q, want idle", status.RecordingState)
+	}
+
+	select {
+	case <-runner.pipelines:
+		t.Error("recording restarted after an explicit stop")
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 
@@ -762,5 +770,203 @@ func TestMonitorManager_SyncUsersAttributeChangeDeadlock(t *testing.T) {
 		// Succeeded without deadlock
 	case <-time.After(2 * time.Second):
 		t.Fatal("SetAutoRecord deadlocked for offline user!")
+	}
+}
+
+type delayedReader struct {
+	data  []byte
+	delay time.Duration
+	sent  bool
+}
+
+func (r *delayedReader) Read(p []byte) (int, error) {
+	if r.sent {
+		return 0, io.EOF
+	}
+	time.Sleep(r.delay)
+	r.sent = true
+	return copy(p, r.data), nil
+}
+
+type endingPipeline struct {
+	progress io.Reader
+	done     chan struct{}
+	once     sync.Once
+}
+
+func newEndingPipeline(progress io.Reader) *endingPipeline {
+	return &endingPipeline{progress: progress, done: make(chan struct{})}
+}
+
+func (p *endingPipeline) Producer() recorder.ProcessHandle { return nil }
+func (p *endingPipeline) Consumer() recorder.ProcessHandle { return nil }
+func (p *endingPipeline) ProgressReader() io.Reader        { return p.progress }
+func (p *endingPipeline) StopOrderly(prodTimeout, f, t, k time.Duration) error {
+	p.once.Do(func() { close(p.done) })
+	return nil
+}
+func (p *endingPipeline) Wait() (recorder.ProcessResult, recorder.ProcessResult) {
+	return recorder.ProcessResult{}, recorder.ProcessResult{}
+}
+func (p *endingPipeline) Close() error {
+	p.once.Do(func() { close(p.done) })
+	return nil
+}
+
+type endingRunner struct {
+	mu       sync.Mutex
+	attempts int
+	active   chan struct{}
+}
+
+func (r *endingRunner) StartPipeline(prodArgs, consArgs []string) (recorder.ProcessPipeline, error) {
+	r.mu.Lock()
+	r.attempts++
+	attempt := r.attempts
+	r.mu.Unlock()
+
+	if attempt == 1 {
+		return newEndingPipeline(&delayedReader{
+			data:  []byte("out_time_us=1000000\n"),
+			delay: 30 * time.Millisecond,
+		}), nil
+	}
+
+	p := newMockPipeline()
+	select {
+	case r.active <- struct{}{}:
+	default:
+	}
+	return p, nil
+}
+
+func (r *endingRunner) Attempts() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.attempts
+}
+
+type countingRunner struct {
+	mu       sync.Mutex
+	attempts int
+}
+
+func (r *countingRunner) StartPipeline(prodArgs, consArgs []string) (recorder.ProcessPipeline, error) {
+	r.mu.Lock()
+	r.attempts++
+	r.mu.Unlock()
+	return newMockPipeline(), nil
+}
+
+func (r *countingRunner) Attempts() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.attempts
+}
+
+func TestRecordingRestartsAutomaticallyWhenStillLive(t *testing.T) {
+	client := newMockPlatformClient()
+	client.statusMap["800"] = platform.LiveStatus{State: domain.LiveStateLive}
+
+	opts := config.DefaultSettings()
+	opts.WatchdogInterval = 10 * time.Millisecond
+	opts.StartupTimeout = time.Second
+	opts.InactivityTimeout = time.Second
+
+	runner := &endingRunner{active: make(chan struct{}, 1)}
+	listener := &recordingStateListener{finalized: make(chan struct{})}
+	recorders := recorder.NewManager(opts, runner, listener)
+	manager := NewManager(testRegistry(client), recorders, 20*time.Millisecond, &mockMonitorEventHandler{})
+	listener.manager = manager
+	manager.SetRecordingRetryPolicy(2, 20*time.Millisecond)
+
+	key := testKey("800")
+	manager.SyncUsers([]domain.UserConfig{{Platform: "douyin", ID: "800", Alias: "Restart"}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	manager.Start(ctx)
+	defer manager.Stop()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		status, err := manager.GetUserStatus(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.LiveState == domain.LiveStateLive {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("user did not become live")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if _, err := manager.StartRecording(key); err != nil {
+		t.Fatalf("StartRecording failed: %v", err)
+	}
+
+	select {
+	case <-runner.active:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("recording did not restart after ending; attempts=%d", runner.Attempts())
+	}
+	if got := runner.Attempts(); got < 2 {
+		t.Fatalf("expected at least 2 recording attempts, got %d", got)
+	}
+
+	_ = manager.StopRecording(key)
+}
+
+func TestExplicitStopDoesNotRestart(t *testing.T) {
+	client := newMockPlatformClient()
+	client.statusMap["801"] = platform.LiveStatus{State: domain.LiveStateLive}
+
+	opts := config.DefaultSettings()
+	opts.WatchdogInterval = 10 * time.Millisecond
+	opts.StartupTimeout = time.Second
+	opts.InactivityTimeout = time.Second
+
+	runner := &countingRunner{}
+	listener := &recordingStateListener{finalized: make(chan struct{})}
+	recorders := recorder.NewManager(opts, runner, listener)
+	manager := NewManager(testRegistry(client), recorders, 20*time.Millisecond, &mockMonitorEventHandler{})
+	listener.manager = manager
+	manager.SetRecordingRetryPolicy(2, 20*time.Millisecond)
+
+	key := testKey("801")
+	manager.SyncUsers([]domain.UserConfig{{Platform: "douyin", ID: "801", Alias: "NoRestart"}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	manager.Start(ctx)
+	defer manager.Stop()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		status, err := manager.GetUserStatus(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.LiveState == domain.LiveStateLive {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("user did not become live")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if _, err := manager.StartRecording(key); err != nil {
+		t.Fatalf("StartRecording failed: %v", err)
+	}
+	if err := manager.StopRecording(key); err != nil {
+		t.Fatalf("StopRecording failed: %v", err)
+	}
+
+	time.Sleep(150 * time.Millisecond)
+	if got := runner.Attempts(); got != 1 {
+		t.Fatalf("recording restarted after explicit stop; attempts=%d", got)
 	}
 }

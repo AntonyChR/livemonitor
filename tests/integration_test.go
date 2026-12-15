@@ -38,6 +38,10 @@ func (r *syntheticProcessRunner) StartPipeline(producerArgs, consumerArgs []stri
 	return r.underlying.StartPipeline(producerArgs, consumerArgs)
 }
 
+func (r *syntheticProcessRunner) RunCommand(args []string) error {
+	return r.underlying.RunCommand(args)
+}
+
 func TestIntegration_RealRecordingAndFFprobe(t *testing.T) {
 	// Check if ffmpeg and ffprobe are available in PATH
 	if _, err := exec.LookPath("ffmpeg"); err != nil {

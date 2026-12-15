@@ -514,7 +514,7 @@ func (s *applicationService) OnRecordingStopping(info domain.RecordingSessionInf
 func (s *applicationService) OnRecordingStopped(info domain.RecordingSessionInfo) {
 	key := info.UserKey()
 	s.monitors.UpdateRecordingState(key, domain.RecordingStateIdle, "")
-	s.monitors.HandleRecordingEnded(key)
+	s.monitors.HandleRecordingEnded(info)
 
 	s.broker.Publish(RecordingStoppedEvent{
 		BaseEvent: BaseEvent{

@@ -31,6 +31,7 @@ type Manager struct {
 	retryCount   int
 	retryDelay   time.Duration
 	attempts     map[domain.UserKey]*recordingAttempt
+	manualStops  map[domain.UserKey]struct{}
 	ctx          context.Context
 	cancel       context.CancelFunc
 	closing      bool
@@ -53,6 +54,7 @@ func NewManager(
 		retryCount:   defaultRecordingRetryCount,
 		retryDelay:   defaultRecordingRetryDelay,
 		attempts:     make(map[domain.UserKey]*recordingAttempt),
+		manualStops:  make(map[domain.UserKey]struct{}),
 	}
 }
 
@@ -170,6 +172,7 @@ func (m *Manager) SyncUsers(userList []domain.UserConfig) {
 			removedKeys = append(removedKeys, key)
 			delete(m.monitors, key)
 			delete(m.users, key)
+			delete(m.manualStops, key)
 		}
 	}
 	m.mu.Unlock()
@@ -300,11 +303,16 @@ func (m *Manager) StartRecording(key domain.UserKey) (string, error) {
 	return m.triggerRecording(user, domain.RecordingOriginManual)
 }
 
-// StopRecording terminates an active recording session for a user.
+// StopRecording terminates an active recording session for a user. This is an
+// explicit user stop, so the manager must not automatically start recording
+// again when the session finishes.
 func (m *Manager) StopRecording(key domain.UserKey) error {
-	m.mu.RLock()
+	m.mu.Lock()
 	_, exists := m.monitors[key]
-	m.mu.RUnlock()
+	if exists {
+		m.manualStops[key] = struct{}{}
+	}
+	m.mu.Unlock()
 
 	if !exists {
 		return fmt.Errorf("usuario no encontrado: %s", key)
@@ -318,9 +326,10 @@ func (m *Manager) StopRecording(key domain.UserKey) error {
 	}
 
 	// The recording session notifies OnRecordingStopping before it tears the
-	// pipeline down, and OnRecordingStopped once it is finalized. Do not set
-	// the state here: the session may already have reported idle, and writing
-	// stopping afterwards would leave the user stuck in "stopping".
+	// pipeline down, and OnRecordingStopped/OnRecordingFailed once it is
+	// finalized. Do not set the state here: the session may already have
+	// reported idle, and writing stopping afterwards would leave the user
+	// stuck in "stopping".
 	return nil
 }
 

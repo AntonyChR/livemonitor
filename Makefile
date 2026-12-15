@@ -19,8 +19,11 @@ build-release:
 install: build-release
 	cp ./$(RELEASE_BINARY_NAME) ~/apps/monitor
 
-run: build
-	./$(DEBUG_BINARY_NAME) -users ~/users.toml
+run-ui: build
+	./$(DEBUG_BINARY_NAME) -mode ui -users ~/users.toml
+
+run-cli: build
+	./$(DEBUG_BINARY_NAME) -mode cli -users ~/users.toml
 
 test:
 	go test -v ./...

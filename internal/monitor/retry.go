@@ -37,6 +37,7 @@ func (m *Manager) SetRecordingRetryPolicy(count int, delay time.Duration) {
 
 func (m *Manager) beginAttempt(key domain.UserKey, origin domain.RecordingOrigin) *recordingAttempt {
 	m.mu.Lock()
+	delete(m.manualStops, key)
 	if previous := m.attempts[key]; previous != nil && previous.cancel != nil {
 		previous.cancel()
 	}
@@ -44,6 +45,36 @@ func (m *Manager) beginAttempt(key domain.UserKey, origin domain.RecordingOrigin
 	m.attempts[key] = attempt
 	m.mu.Unlock()
 	return attempt
+}
+
+// beginRestartAttempt creates a new retry episode for a recording that ended,
+// unless the user explicitly stopped it or the manager is shutting down.
+func (m *Manager) beginRestartAttempt(key domain.UserKey, origin domain.RecordingOrigin) (*recordingAttempt, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closing {
+		return nil, false
+	}
+	if _, stopped := m.manualStops[key]; stopped {
+		delete(m.manualStops, key)
+		return nil, false
+	}
+	if previous := m.attempts[key]; previous != nil && previous.cancel != nil {
+		previous.cancel()
+	}
+	attempt := &recordingAttempt{origin: origin}
+	m.attempts[key] = attempt
+	return attempt, true
+}
+
+func (m *Manager) consumeManualStop(key domain.UserKey) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, stopped := m.manualStops[key]; stopped {
+		delete(m.manualStops, key)
+		return true
+	}
+	return false
 }
 
 func (m *Manager) attemptCurrent(key domain.UserKey, attempt *recordingAttempt) bool {
@@ -195,19 +226,31 @@ func (m *Manager) HandleRecordingConfirmed(key domain.UserKey) {
 	m.cancelAttempt(key)
 }
 
-// HandleRecordingEnded clears the retry state for a recording that stopped
-// normally or failed after it had already started.
-func (m *Manager) HandleRecordingEnded(key domain.UserKey) {
+// HandleRecordingEnded handles a recording that has finalized. If the user is
+// still live and the stop was not requested explicitly, a new recording
+// episode is started using the configured retry policy.
+func (m *Manager) HandleRecordingEnded(info domain.RecordingSessionInfo) {
+	key := info.UserKey()
+	if m.consumeManualStop(key) {
+		m.cancelAttempt(key)
+		return
+	}
 	m.cancelAttempt(key)
+	m.restartRecordingIfLive(info)
 }
 
 // HandleRecordingFailed schedules another attempt when the session failed
 // before confirming its first frame. Failures after recording started are
-// not retried.
+// treated like an unexpected end and restart when the user is still live.
 func (m *Manager) HandleRecordingFailed(info domain.RecordingSessionInfo) {
 	key := info.UserKey()
+	if m.consumeManualStop(key) {
+		m.cancelAttempt(key)
+		return
+	}
 	if info.StartedAt != nil {
 		m.cancelAttempt(key)
+		m.restartRecordingIfLive(info)
 		return
 	}
 
@@ -218,4 +261,86 @@ func (m *Manager) HandleRecordingFailed(info domain.RecordingSessionInfo) {
 		return
 	}
 	m.scheduleRetry(key, attempt)
+}
+
+func (m *Manager) restartRecordingIfLive(info domain.RecordingSessionInfo) {
+	key := info.UserKey()
+	user, ok := m.restartUser(key, info.Origin)
+	if !ok {
+		return
+	}
+
+	live, err := m.verifyLive(user)
+	if err != nil {
+		slog.Warn("No se pudo verificar si el usuario sigue activo tras finalizar la grabación; se intentará reiniciar",
+			"platform", user.Platform,
+			"user_id", user.ID,
+			"alias", user.Alias,
+			"error", err,
+		)
+	} else if !live {
+		return
+	}
+
+	attempt, ok := m.beginRestartAttempt(key, info.Origin)
+	if !ok {
+		return
+	}
+
+	go func() {
+		if !m.waitForSessionEnd(key, attempt) {
+			return
+		}
+		user, ok := m.restartUser(key, attempt.origin)
+		if !ok || m.recordings.Has(key) {
+			m.cancelAttempt(key)
+			return
+		}
+
+		slog.Info("Reiniciando grabación tras finalizar la sesión",
+			"platform", user.Platform,
+			"user_id", user.ID,
+			"alias", user.Alias,
+			"origin", attempt.origin,
+		)
+		_, _ = m.triggerRecordingAttempt(user, attempt.origin, attempt)
+	}()
+}
+
+func (m *Manager) restartUser(key domain.UserKey, origin domain.RecordingOrigin) (domain.UserConfig, bool) {
+	m.mu.RLock()
+	user, exists := m.users[key]
+	mon := m.monitors[key]
+	closing := m.closing
+	m.mu.RUnlock()
+
+	if !exists || mon == nil || closing {
+		return domain.UserConfig{}, false
+	}
+	if origin == domain.RecordingOriginAuto && !mon.Status().AutoRecordEnabled {
+		return domain.UserConfig{}, false
+	}
+	return user, true
+}
+
+func (m *Manager) verifyLive(user domain.UserConfig) (bool, error) {
+	client, err := m.registry.ClientFor(user.Platform)
+	if err != nil {
+		return false, err
+	}
+
+	m.mu.RLock()
+	baseCtx := m.ctx
+	m.mu.RUnlock()
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+	defer cancel()
+
+	status, _, err := client.GetLiveStatus(ctx, user.ID)
+	if err != nil {
+		return false, err
+	}
+	return status.State == domain.LiveStateLive, nil
 }

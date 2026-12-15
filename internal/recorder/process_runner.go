@@ -49,6 +49,12 @@ type ProcessRunner interface {
 	) (ProcessPipeline, error)
 }
 
+// CommandRunner abstracts the execution of a single finite command, such as
+// the FFmpeg post-processing step that finalizes a recording.
+type CommandRunner interface {
+	RunCommand(args []string) error
+}
+
 // realProcessHandle implements ProcessHandle using os/exec and Linux process groups.
 type realProcessHandle struct {
 	cmd       *exec.Cmd
@@ -279,7 +285,21 @@ func NewRealProcessRunner() *RealProcessRunner {
 	return &RealProcessRunner{}
 }
 
-func (r *RealProcessRunner) StartPipeline( producerArgs []string, consumerArgs []string) (ProcessPipeline, error) {
+// RunCommand executes a finite command and waits for it to finish.
+func (r *RealProcessRunner) RunCommand(args []string) error {
+	if len(args) == 0 {
+		return errors.New("argumentos del comando son requeridos")
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdout = io.Discard
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("error al ejecutar %s: %w", args[0], err)
+	}
+	return nil
+}
+
+func (r *RealProcessRunner) StartPipeline(producerArgs []string, consumerArgs []string) (ProcessPipeline, error) {
 
 	if len(producerArgs) == 0 || len(consumerArgs) == 0 {
 		return nil, errors.New("argumentos de productor y consumidor son requeridos")

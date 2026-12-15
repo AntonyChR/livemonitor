@@ -71,6 +71,13 @@ func (l *EventLogger) handle(ev app.Event) {
 		}
 	case app.RecordingStoppingEvent:
 		l.logger.Info("Grabación finalizando", "alias", e.Session.Alias)
+		if l.notifyEnabled && l.notifier != nil {
+				l.notifier.Notify(
+					"Grabación finalizada: " + e.Session.Alias,
+					"Procesando video final ",
+				)
+			}
+
 	case app.RecordingStoppedEvent:
 		l.logger.Info("Grabación finalizada correctamente",
 			"alias", e.Session.Alias,

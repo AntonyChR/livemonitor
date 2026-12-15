@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -177,6 +180,38 @@ func (s *Session) infoLocked() domain.RecordingSessionInfo {
 	}
 }
 
+func fragmentOutputPath(outputPath string) string {
+	ext := filepath.Ext(outputPath)
+	return strings.TrimSuffix(outputPath, ext) + ".frag" + ext
+}
+
+func (s *Session) finalizeRecording(fragmentPath string) error {
+	args := []string{
+		"ffmpeg",
+		"-i", fragmentPath,
+		"-c", "copy",
+		"-movflags", "+faststart",
+		s.OutputPath,
+	}
+
+	if runner, ok := s.runner.(CommandRunner); ok {
+		return runner.RunCommand(args)
+	}
+
+	// Test runners without command support have no real fragment file.
+	if _, err := os.Stat(fragmentPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdout = io.Discard
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("error al ejecutar ffmpeg de finalización: %w", err)
+	}
+	return nil
+}
+
 func (s *Session) monitorProgress(reader io.Reader) {
 	scanner := bufio.NewScanner(reader)
 	for scanner.Scan() {
@@ -232,6 +267,7 @@ func (s *Session) Run() error {
 		quality,
 	}
 
+	fragmentPath := fragmentOutputPath(s.OutputPath)
 	consumerArgs := []string{
 		"ffmpeg",
 		"-hide_banner",
@@ -242,7 +278,7 @@ func (s *Session) Run() error {
 		"-i", "pipe:0",
 		"-c", "copy",
 		"-movflags", "+frag_keyframe+empty_moov+default_base_moof",
-		s.OutputPath,
+		fragmentPath,
 	}
 
 	pipeline, err := s.runner.StartPipeline(producerArgs, consumerArgs)
@@ -288,7 +324,7 @@ func (s *Session) Run() error {
 				var elapsed time.Duration
 				var limit time.Duration
 
-				switch curState{
+				switch curState {
 				case domain.RecordingStateStarting:
 					elapsed = now.Sub(s.CreatedAt)
 					limit = s.options.StartupTimeout
@@ -346,6 +382,40 @@ func (s *Session) Run() error {
 	// Wait for pipeline complete wait
 	prodRes, consRes := pipeline.Wait()
 	<-progressDone
+	_ = pipeline.Close()
+
+	s.mu.RLock()
+	started := s.StartedAt != nil
+	s.mu.RUnlock()
+
+	if started {
+		if err := s.finalizeRecording(fragmentPath); err != nil {
+			slog.Error("No se pudo finalizar el MP4 con faststart",
+				"alias", s.User.Alias,
+				"fragment", fragmentPath,
+				"output", s.OutputPath,
+				"error", err,
+			)
+			_ = os.Remove(s.OutputPath)
+			if renameErr := os.Rename(fragmentPath, s.OutputPath); renameErr != nil {
+				slog.Error("No se pudo conservar el MP4 fragmentado",
+					"alias", s.User.Alias,
+					"fragment", fragmentPath,
+					"error", renameErr,
+				)
+			}
+			s.mu.Lock()
+			if s.FailureReason == "" {
+				s.FailureReason = fmt.Sprintf("no se pudo finalizar el MP4: %v", err)
+			}
+			s.mu.Unlock()
+		} else if removeErr := os.Remove(fragmentPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			slog.Warn("No se pudo eliminar el archivo fragmentado temporal",
+				"path", fragmentPath,
+				"error", removeErr,
+			)
+		}
+	}
 
 	s.mu.Lock()
 	if s.FailureReason == "" {
@@ -364,8 +434,6 @@ func (s *Session) Run() error {
 	finalInfo := s.infoLocked()
 	reason := s.FailureReason
 	s.mu.Unlock()
-
-	_ = pipeline.Close()
 
 	if s.listener != nil {
 		if finalInfo.State == domain.RecordingStateFailed {

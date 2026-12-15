@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"syscall"
 	"testing"
@@ -142,6 +143,14 @@ type mockRunner struct {
 	mode         string
 	mu           sync.Mutex
 	producerArgs []string
+	finalizeArgs []string
+}
+
+func (r *mockRunner) RunCommand(args []string) error {
+	r.mu.Lock()
+	r.finalizeArgs = append([]string(nil), args...)
+	r.mu.Unlock()
+	return nil
 }
 
 func (r *mockRunner) StartPipeline(producerArgs, consumerArgs []string) (ProcessPipeline, error) {
@@ -191,6 +200,12 @@ func (r *mockRunner) ProducerArgs() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.producerArgs...)
+}
+
+func (r *mockRunner) FinalizeArgs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.finalizeArgs...)
 }
 
 type mockListener struct {
@@ -269,6 +284,19 @@ func TestRecordingManager_SuccessfulSession(t *testing.T) {
 	args := runner.ProducerArgs()
 	if len(args) < 4 || args[0] != "streamlink" || args[3] != "worst" {
 		t.Errorf("unexpected producer args, quality was not propagated: %v", args)
+	}
+
+	finalizeArgs := runner.FinalizeArgs()
+	fragmentPath := fragmentOutputPath(session.OutputPath)
+	wantFinalize := []string{
+		"ffmpeg",
+		"-i", fragmentPath,
+		"-c", "copy",
+		"-movflags", "+faststart",
+		session.OutputPath,
+	}
+	if !slices.Equal(finalizeArgs, wantFinalize) {
+		t.Errorf("finalize command = %v, want %v", finalizeArgs, wantFinalize)
 	}
 }
 
