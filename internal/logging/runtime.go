@@ -3,10 +3,10 @@ package logging
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"live-recorder/internal/app"
 	"live-recorder/internal/domain"
 	"live-recorder/internal/platform/desktop"
+	"log/slog"
 )
 
 // EventLogger writes domain events to the configured slog logger and,
@@ -72,11 +72,11 @@ func (l *EventLogger) handle(ev app.Event) {
 	case app.RecordingStoppingEvent:
 		l.logger.Info("Grabación finalizando", "alias", e.Session.Alias)
 		if l.notifyEnabled && l.notifier != nil {
-				l.notifier.Notify(
-					"Grabación finalizada: " + e.Session.Alias,
-					"Procesando video final ",
-				)
-			}
+			l.notifier.Notify(
+				"Grabación finalizada: "+e.Session.Alias,
+				"Procesando video final ",
+			)
+		}
 
 	case app.RecordingStoppedEvent:
 		l.logger.Info("Grabación finalizada correctamente",
@@ -90,8 +90,8 @@ func (l *EventLogger) handle(ev app.Event) {
 		)
 	case app.MonitorErrorEvent:
 		l.logger.Warn("Error de monitor",
-		"alias", e.Alias,
-		"error", e.Error())
+			"alias", e.Alias,
+			"error", e.Error())
 	}
 }
 

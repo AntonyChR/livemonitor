@@ -1,4 +1,4 @@
-.PHONY: all build run test test-race vet clean
+.PHONY: all build run run-ui run-ui-web run-cli test test-race vet clean
 
 COMMIT_HASH := $(shell git rev-parse --short HEAD)
 
@@ -22,6 +22,9 @@ install: build-release
 run-ui: build
 	./$(DEBUG_BINARY_NAME) -mode ui -users ~/users.toml
 
+run-ui-web: build
+	./$(DEBUG_BINARY_NAME) -mode ui-web -users ~/users.toml
+
 run-cli: build
 	./$(DEBUG_BINARY_NAME) -mode cli -users ~/users.toml
 
@@ -35,4 +38,4 @@ vet:
 	go vet ./...
 
 clean:
-	rm -rf bin/
+	rm -rf build/

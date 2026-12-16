@@ -150,7 +150,7 @@ func TestParseInterval(t *testing.T) {
 
 func TestCreateOutputPath(t *testing.T) {
 	user := domain.UserConfig{ID: "123", Alias: "../../Ana", ShouldRecord: true}
-	first := CreateOutputPath("/tmp/videos", user)
+	first := CreateOutputPath("/tmp/videos", user, "best")
 	if filepath.Dir(first) != "/tmp/videos" {
 		t.Errorf("expected dir /tmp/videos, got %s", filepath.Dir(first))
 	}
@@ -160,7 +160,7 @@ func TestCreateOutputPath(t *testing.T) {
 	if !strings.HasPrefix(filepath.Base(first), "douyin_") {
 		t.Errorf("expected output to start with the platform, got %s", filepath.Base(first))
 	}
-	second := CreateOutputPath("/tmp/videos", user)
+	second := CreateOutputPath("/tmp/videos", user, "best")
 	if first == second {
 		t.Errorf("expected unique output paths, but got identical: %s", first)
 	}

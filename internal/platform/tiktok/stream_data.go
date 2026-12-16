@@ -1,12 +1,10 @@
 package tiktok
 
-
 import (
+	"encoding/json"
 	"sort"
 	"strings"
-	"encoding/json"
 )
-
 
 var qualityWeights = map[string]int{
 	"ao":     0,
@@ -47,7 +45,7 @@ type StreamData2 struct {
 }
 
 type SDKParams struct {
-	VCodec string `json:"VCodec"`
+	VCodec  string `json:"VCodec"`
 	VCodec2 string `json:"v_codec"`
 }
 
@@ -166,35 +164,35 @@ func formatQualities(qualities []string) []string {
 	})
 
 	/*
-	ranked := make([]string, 0, len(sorted))
+		ranked := make([]string, 0, len(sorted))
 
-	for _, name := range sorted {
-		if streamWeight(name) != 0 {
-			ranked = append(ranked, name)
+		for _, name := range sorted {
+			if streamWeight(name) != 0 {
+				ranked = append(ranked, name)
+			}
 		}
-	}
 
-	var worst, best string
+		var worst, best string
 
-	if len(ranked) > 0 {
-		worst = ranked[0]
-		best = ranked[len(ranked)-1]
-	}
-
-	formatted := make([]string, 0, len(sorted))
-
-	for _, name := range sorted {
-		switch {
-		case worst != "" && name == worst:
-			formatted = append(formatted, name+" (worst)")
-
-		case best != "" && name == best:
-			formatted = append(formatted, name+" (best)")
-
-		default:
-			formatted = append(formatted, name)
+		if len(ranked) > 0 {
+			worst = ranked[0]
+			best = ranked[len(ranked)-1]
 		}
-	}
+
+		formatted := make([]string, 0, len(sorted))
+
+		for _, name := range sorted {
+			switch {
+			case worst != "" && name == worst:
+				formatted = append(formatted, name+" (worst)")
+
+			case best != "" && name == best:
+				formatted = append(formatted, name+" (best)")
+
+			default:
+				formatted = append(formatted, name)
+			}
+		}
 	*/
 
 	return sorted
@@ -222,4 +220,3 @@ func getQualities(streamData string, hevcStreamData string) []string {
 
 	return formatQualities(qualities)
 }
-

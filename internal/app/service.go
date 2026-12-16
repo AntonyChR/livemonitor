@@ -25,6 +25,7 @@ type Service interface {
 	SetQuality(ctx context.Context, key domain.UserKey, quality string) error
 	StartRecording(ctx context.Context, key domain.UserKey) (string, error)
 	StopRecording(ctx context.Context, key domain.UserKey) error
+	GetLiveURL(ctx context.Context, key domain.UserKey) (string, error)
 	StartMonitoring(ctx context.Context) error
 	Shutdown(ctx context.Context) error
 	Subscribe(ctx context.Context, bufferSize int) (<-chan Event, func(), domain.GlobalStatus)
@@ -191,6 +192,35 @@ func (s *applicationService) StartRecording(ctx context.Context, key domain.User
 // StopRecording requests manual stop of a recording for a user.
 func (s *applicationService) StopRecording(ctx context.Context, key domain.UserKey) error {
 	return s.monitors.StopRecording(key)
+}
+
+// GetLiveURL resolves the page URL of a user's current live stream.
+func (s *applicationService) GetLiveURL(ctx context.Context, key domain.UserKey) (string, error) {
+	s.mu.RLock()
+	found := false
+	for _, user := range s.users {
+		if user.Key() == key {
+			found = true
+			break
+		}
+	}
+	s.mu.RUnlock()
+	if !found {
+		return "", fmt.Errorf("usuario no encontrado: %s", key)
+	}
+
+	client, err := s.registry.ClientFor(key.Platform)
+	if err != nil {
+		return "", err
+	}
+	liveURL, err := client.GetLiveURL(ctx, key.ID)
+	if err != nil {
+		return "", err
+	}
+	if liveURL == "" {
+		return "", fmt.Errorf("no se encontró URL de directo para %s", key)
+	}
+	return liveURL, nil
 }
 
 // Platforms returns the registered platforms for UI selection.

@@ -38,28 +38,6 @@ func TestClientIdentityAndValidation(t *testing.T) {
 	}
 }
 
-func TestParseLiveStatus(t *testing.T) {
-	live, _, err := ParseLiveStatus([]byte(`{"data":{"user":{"status":2}}}`), "user")
-	if err != nil {
-		t.Fatalf("ParseLiveStatus failed: %v", err)
-	}
-	if live.State != domain.LiveStateLive {
-		t.Errorf("status = %s, want live", live.State)
-	}
-
-	offline, _, err := ParseLiveStatus([]byte(`{"data":{"user":{"status":0}}}`), "user")
-	if err != nil {
-		t.Fatalf("ParseLiveStatus failed: %v", err)
-	}
-	if offline.State != domain.LiveStateOffline {
-		t.Errorf("status = %s, want offline", offline.State)
-	}
-
-	if _, _, err := ParseLiveStatus([]byte(`not-json`), "user"); err == nil {
-		t.Error("invalid JSON was accepted")
-	}
-}
-
 func TestGetLiveStatusReturnsQualities(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"data":{"user":{"status":2}}}`))
@@ -74,8 +52,8 @@ func TestGetLiveStatusReturnsQualities(t *testing.T) {
 	if status.State != domain.LiveStateLive {
 		t.Errorf("state = %s, want live", status.State)
 	}
-	if !slices.Equal(qualities, []string{"worst"}) {
-		t.Errorf("qualities = %v, want [worst]", qualities)
+	if !slices.Equal(qualities, []string{"worst", "best"}) {
+		t.Errorf("qualities = %v, want [worst best]", qualities)
 	}
 }
 

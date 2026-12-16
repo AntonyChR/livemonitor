@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -244,14 +245,14 @@ func TestUserMonitor_TransitionsAndErrors(t *testing.T) {
 		t.Errorf("expected live, got %s", mon.Status().LiveState)
 	}
 
-	// Platform error: must PRESERVE LiveStateLive (not set to offline!)
+	// Platform error: state becomes unknown and the error is recorded.
 	client.mu.Lock()
 	client.errorMap["123"] = errors.New("timeout de red")
 	client.mu.Unlock()
 
 	mon.PollOnce(context.Background())
-	if mon.Status().LiveState != domain.LiveStateLive {
-		t.Errorf("expected live state preserved during error, got %s", mon.Status().LiveState)
+	if mon.Status().LiveState != domain.LiveStateUnknown {
+		t.Errorf("expected unknown state during error, got %s", mon.Status().LiveState)
 	}
 	if mon.Status().LastQueryError != "timeout de red" {
 		t.Errorf("expected last query error recorded, got %s", mon.Status().LastQueryError)
@@ -275,7 +276,11 @@ func TestUserMonitor_TransitionsAndErrors(t *testing.T) {
 
 func TestMonitorManager_AutoRecordAndManualStart(t *testing.T) {
 	client := newMockPlatformClient()
+	dir := t.TempDir()
 	opts := config.DefaultSettings()
+	opts.DefaultUserListFile = filepath.Join(dir, "users.toml")
+	opts.OutputDirectory = filepath.Join(dir, "videos")
+
 	runner := &mockRunner{}
 	recorders := recorder.NewManager(opts, runner, nil)
 	handler := &mockMonitorEventHandler{}

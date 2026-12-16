@@ -86,7 +86,7 @@ func sortByWeight(arr []string, weights map[string]float64) []string {
 }
 
 var STATE = []byte("state")
-var STREAM_STORE= []byte("streamStore")
+var STREAM_STORE = []byte("streamStore")
 
 func GetInitialStreamData(respContent []byte) ([]string, int, error) {
 	matches := paceFRegex.FindAllSubmatch(respContent, -1)
@@ -100,7 +100,7 @@ func GetInitialStreamData(respContent []byte) ([]string, int, error) {
 	}
 
 	if len(n) == 0 {
-		return nil,0, ErrNoStreamData
+		return nil, 0, ErrNoStreamData
 	}
 
 	// Tomar el último elemento y limpiarlo
@@ -109,7 +109,7 @@ func GetInitialStreamData(respContent []byte) ([]string, int, error) {
 	// Parsear el string anidado
 	var nestedData string
 	if err := json.Unmarshal(cleanTxt, &nestedData); err != nil {
-		return nil,0, fmt.Errorf("parseando string anidado: %w", err)
+		return nil, 0, fmt.Errorf("parseando string anidado: %w", err)
 	}
 
 	// nestedData contiene un array de objetos JSON.
@@ -117,7 +117,7 @@ func GetInitialStreamData(respContent []byte) ([]string, int, error) {
 	// nos quedamos solo con los objetos cuya clave sea "state".
 	var arr []json.RawMessage
 	if err := json.Unmarshal([]byte(nestedData), &arr); err != nil {
-		return nil,0, fmt.Errorf("parseando array de objetos: %w", err)
+		return nil, 0, fmt.Errorf("parseando array de objetos: %w", err)
 	}
 
 	var validStates []json.RawMessage
@@ -133,18 +133,18 @@ func GetInitialStreamData(respContent []byte) ([]string, int, error) {
 	}
 
 	if len(validStates) != 1 {
-		return nil,0, fmt.Errorf("%w: se encontraron %d", ErrUnexpectedState, len(validStates))
+		return nil, 0, fmt.Errorf("%w: se encontraron %d", ErrUnexpectedState, len(validStates))
 	}
 
 	var state streamState
 	if err := json.Unmarshal(validStates[0], &state); err != nil {
-		return nil,0, fmt.Errorf("parseando state: %w", err)
+		return nil, 0, fmt.Errorf("parseando state: %w", err)
 	}
 
 	room := state.RoomStore.RoomInfo.Room
 
 	if room.Status != 2 {
-		return nil,0, fmt.Errorf("%w (status = %d)", ErrRoomNotLive, room.Status)
+		return nil, 0, fmt.Errorf("%w (status = %d)", ErrRoomNotLive, room.Status)
 	}
 
 	data := RoomData{
@@ -168,4 +168,3 @@ func GetInitialStreamData(respContent []byte) ([]string, int, error) {
 
 	return sortByWeight(qualities, qualityWeights), 2, nil
 }
-

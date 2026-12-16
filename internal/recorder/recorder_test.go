@@ -290,6 +290,9 @@ func TestRecordingManager_SuccessfulSession(t *testing.T) {
 	fragmentPath := fragmentOutputPath(session.OutputPath)
 	wantFinalize := []string{
 		"ffmpeg",
+		"-hide_banner",
+		"-loglevel", "error",
+		"-nostats",
 		"-i", fragmentPath,
 		"-c", "copy",
 		"-movflags", "+faststart",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -88,7 +89,10 @@ func (p *mockPipeline) Close() error {
 
 func TestApplicationService_LifecycleAndSnapshot(t *testing.T) {
 	client := &mockPlatformClient{statusMap: make(map[string]platform.LiveStatus)}
+	dir := t.TempDir()
 	opts := config.DefaultSettings()
+	opts.DefaultUserListFile = filepath.Join(dir, "users.toml")
+	opts.OutputDirectory = filepath.Join(dir, "videos")
 	opts.DefaultCheckLiveStatusInterval = 1 // 1 second interval
 
 	users := []domain.UserConfig{

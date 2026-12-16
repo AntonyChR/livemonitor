@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LiveMonitor</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="app-header">
+        <div class="brand-bar"></div>
+        <div class="brand-titles">
+          <div class="brand-title">LIVEMONITOR</div>
+          <div class="brand-subtitle">Grabador de directos multiplataforma</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="backend-status">
+          <span id="backend-dot" class="status-dot"></span>
+          <span id="backend-label">CONECTANDO</span>
+        </div>
+      </header>
+
+      <nav class="tabs" aria-label="Secciones">
+        <button id="tab-users" class="tab active" type="button">Usuarios</button>
+        <button id="tab-settings" class="tab" type="button">Configuración</button>
+      </nav>
+
+      <div id="notice" class="notice hidden" role="status">
+        <span id="notice-text"></span>
+        <button id="notice-close" class="btn-link" type="button">Cerrar</button>
+      </div>
+
+      <main class="content">
+        <section id="users-view" class="view">
+          <div class="users-toolbar">
+            <span id="users-title" class="section-title">USUARIOS (0)</span>
+            <div class="spacer"></div>
+            <button id="add-toggle" class="btn btn-primary" type="button">+ Añadir usuario</button>
+          </div>
+
+          <div id="add-form" class="add-form hidden">
+            <div class="add-form-row">
+              <span class="add-form-title">NUEVO USUARIO</span>
+              <select id="add-platform" class="field field-select hidden" aria-label="Plataforma"></select>
+              <input id="add-alias" class="field" placeholder="Alias" aria-label="Alias" autocomplete="off" />
+              <input id="add-id" class="field" placeholder="User ID" aria-label="User ID" autocomplete="off" />
+              <div class="spacer"></div>
+              <button id="add-cancel" class="btn" type="button">Cancelar</button>
+              <button id="add-submit" class="btn btn-primary" type="button">Agregar</button>
+            </div>
+            <div id="add-error" class="form-error hidden"></div>
+          </div>
+
+          <div id="empty-users" class="empty-state hidden">
+            <div>No hay usuarios configurados.</div>
+            <div class="empty-sub">Usa «Añadir usuario» para registrar el primero.</div>
+          </div>
+
+          <div id="users-table-wrap" class="users-table-wrap">
+            <div class="users-grid users-header">
+              <div>ALIAS</div>
+              <div>ESTADO</div>
+              <div>GRABACIÓN</div>
+              <div>CALIDAD</div>
+              <div>AUTO</div>
+              <div>ACCIONES</div>
+            </div>
+            <div id="users-list" class="users-list"></div>
+          </div>
+        </section>
+
+        <section id="settings-view" class="view hidden">
+          <div class="settings-scroll">
+            <h2 class="section-title">CONFIGURACIÓN</h2>
+
+            <section class="card">
+              <div class="card-title-row">
+                <span class="card-accent"></span>
+                <span class="card-title">Carpeta de grabaciones</span>
+              </div>
+              <div class="card-description">Los nuevos vídeos se guardarán en esta ruta del servidor.</div>
+              <div class="settings-row">
+                <input id="output-dir" class="field grow" placeholder="/home/usuario/videos" aria-label="Carpeta de grabaciones" />
+                <button id="save-output" class="btn btn-primary" type="button">Guardar carpeta</button>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-title-row">
+                <span class="card-accent"></span>
+                <span class="card-title">Archivo de usuarios</span>
+              </div>
+              <div class="card-description">Formato TOML con [[users]]. Por defecto: ~/users.toml en el servidor.</div>
+              <div class="settings-row">
+                <input id="user-list" class="field grow" placeholder="~/users.toml" aria-label="Archivo de usuarios" />
+                <button id="save-user-list" class="btn btn-primary" type="button">Guardar archivo</button>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-title-row">
+                <span class="card-accent"></span>
+                <span class="card-title">Calidad de respaldo</span>
+              </div>
+              <div class="card-description">Se usa solo si la plataforma no informa calidades. La calidad de cada usuario se elige en la lista.</div>
+              <div class="settings-row">
+                <input id="quality" class="field field-medium" placeholder="sd1" aria-label="Calidad de respaldo" />
+                <button id="save-quality" class="btn btn-primary" type="button">Guardar calidad</button>
+                <span id="current-quality" class="muted"></span>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-title-row">
+                <span class="card-accent"></span>
+                <span class="card-title">Reintentos de grabación</span>
+              </div>
+              <div class="card-description">Si el inicio de una grabación falla, se vuelve a intentar automáticamente. Por defecto: 3 reintentos cada 5 segundos.</div>
+              <div class="settings-row align-end">
+                <label class="field-stack">
+                  <span class="field-label">Número de reintentos</span>
+                  <input id="retry-count" class="field field-small" type="number" min="0" max="100" step="1" />
+                </label>
+                <label class="field-stack">
+                  <span class="field-label">Segundos entre reintentos</span>
+                  <input id="retry-delay" class="field field-small" type="number" min="0" max="3600" step="1" />
+                </label>
+                <div class="spacer"></div>
+                <button id="save-retries" class="btn btn-primary" type="button">Guardar reintentos</button>
+              </div>
+            </section>
+          </div>
+        </section>
+      </main>
+
+      <footer class="app-footer">
+        <div class="stat"><span class="stat-label">Usuarios</span><span id="stat-users" class="stat-value">0</span></div>
+        <div class="footer-divider"></div>
+        <div class="stat"><span class="stat-label">Grabaciones activas</span><span id="stat-recordings" class="stat-value">0</span></div>
+        <div class="footer-divider"></div>
+        <div class="stat"><span class="stat-label">Live</span><span id="stat-live" class="stat-value">0</span></div>
+      </footer>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

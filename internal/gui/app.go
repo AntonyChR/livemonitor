@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"math"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -65,8 +66,8 @@ func Run(ctx context.Context, service app.Service) error {
 			MinHeight: 720,
 			//DisableResize:   true,
 			BackgroundColor: "#000000",
-			
-			Content:         ui.View(a.view),
+
+			Content: ui.View(a.view),
 		})
 		a.win.OnClose(a.handleWindowClose)
 		go a.pump(ctx, events)
@@ -230,6 +231,23 @@ func (a *App) stopRecording(key domain.UserKey) {
 			}
 		})
 		a.refresh()
+	}()
+}
+
+func (a *App) openLiveURL(key domain.UserKey) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		liveURL, err := a.service.GetLiveURL(ctx, key)
+		if err == nil {
+			err = exec.Command("xdg-open", liveURL).Run()
+		}
+		if err != nil {
+			a.win.Update(func() {
+				a.setNotice("No se pudo abrir el directo: "+err.Error(), true)
+			})
+		}
 	}()
 }
 

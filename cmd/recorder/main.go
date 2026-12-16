@@ -18,6 +18,7 @@ import (
 	app "live-recorder/internal/app"
 	config "live-recorder/internal/config"
 	gui "live-recorder/internal/gui"
+	webhttp "live-recorder/internal/http"
 	logging "live-recorder/internal/logging"
 	platform "live-recorder/internal/platform"
 	desktop "live-recorder/internal/platform/desktop"
@@ -27,17 +28,45 @@ import (
 )
 
 const (
-	modeUI  = "ui"
-	modeCLI = "cli"
-	modeInteractiveCLI= "cli-int"
+	modeUI             = "ui"
+	modeCLI            = "cli"
+	modeInteractiveCLI = "cli-int"
+	modeUIWeb          = "ui-web"
 )
 
 var commitHash = ""
-var runningMode = "debug" 
+var runningMode = "debug"
 
 func main() {
 
 	isInDebug := runningMode == "debug"
+	logger := logging.SetupLogger(os.Stdout, slog.LevelInfo, isInDebug)
+
+	var modeFlag string
+	var intervalFlag int
+	var userListFlag string
+	var outputDirFlag string
+	var qualityFlag string
+	var webAddrFlag string
+	var enableDesktopNotify bool
+	var version bool
+
+	flag.StringVar(&modeFlag, "mode", modeCLI, "Modo de ejecución: ui, cli, cli-int o ui-web")
+	flag.StringVar(&webAddrFlag, "addr", "0.0.0.0:8080", "Dirección HTTP para el modo ui-web")
+	flag.IntVar(&intervalFlag, "interval", 0, "Pausa en segundos después de cada ronda (por defecto 120)")
+	flag.StringVar(&userListFlag, "users", "", "Ruta al archivo de usuarios TOML")
+	flag.StringVar(&outputDirFlag, "output", "", "Directorio de salida para los vídeos")
+	flag.StringVar(&qualityFlag, "quality", "", "Calidad de grabación (por defecto 'worst')")
+	flag.BoolVar(&enableDesktopNotify, "notify", true, "Habilitar notificaciones de escritorio (notify-send)")
+	flag.BoolVar(&version, "version", false, "versión de compilación")
+
+	flag.Parse()
+
+	println("livemonitor - commit hash", commitHash)
+	if version {
+		return
+	}
+
 	if !isInDebug {
 		lockPath := filepath.Join(os.TempDir(), "livemonitor.lock")
 		fileLock := flock.New(lockPath)
@@ -55,33 +84,10 @@ func main() {
 		defer fileLock.Unlock()
 	}
 
-	logger := logging.SetupLogger(os.Stdout, slog.LevelInfo, isInDebug)
-
-	var modeFlag string
-	var intervalFlag int
-	var userListFlag string
-	var outputDirFlag string
-	var qualityFlag string
-	var enableDesktopNotify bool
-	var version bool
-
-	flag.StringVar(&modeFlag, "mode", modeCLI, "Modo de ejecución: ui, cli o int-cli")
-	flag.IntVar(&intervalFlag, "interval", 0, "Pausa en segundos después de cada ronda (por defecto 120)")
-	flag.StringVar(&userListFlag, "users", "", "Ruta al archivo de usuarios TOML")
-	flag.StringVar(&outputDirFlag, "output", "", "Directorio de salida para los vídeos")
-	flag.StringVar(&qualityFlag, "quality", "", "Calidad de grabación (por defecto 'worst')")
-	flag.BoolVar(&enableDesktopNotify, "notify", true, "Habilitar notificaciones de escritorio (notify-send)")
-	flag.BoolVar(&version, "version", false, "versión de compilación")
-
-	flag.Parse()
-
-	println("livemonitor - commit hash", commitHash)
-	if version {
-		return
-	}
-
-	if modeFlag != modeUI && modeFlag != modeCLI {
-		logger.Error("Modo de ejecución inválido", "mode", modeFlag, "valores", "ui, cli")
+	switch modeFlag {
+	case modeUI, modeCLI, modeInteractiveCLI, modeUIWeb:
+	default:
+		logger.Error("Modo de ejecución inválido", "mode", modeFlag, "valores", "ui, cli, cli-int, ui-web")
 		os.Exit(1)
 	}
 
@@ -156,7 +162,7 @@ func main() {
 	// so the first user can be added from the window; the CLI keeps its
 	// strict behavior.
 	if _, err := os.Stat(settings.DefaultUserListFile); err != nil {
-		if modeFlag == modeUI && errors.Is(err, os.ErrNotExist) {
+		if (modeFlag == modeUI || modeFlag == modeUIWeb) && errors.Is(err, os.ErrNotExist) {
 			if mkErr := os.MkdirAll(filepath.Dir(settings.DefaultUserListFile), 0755); mkErr != nil {
 				logger.Error("No se pudo crear el directorio del archivo de usuarios",
 					"path", settings.DefaultUserListFile, "error", mkErr)
@@ -225,7 +231,7 @@ func main() {
 	}
 
 	ok := true
-	switch modeFlag{
+	switch modeFlag {
 	case modeUI:
 		if err := gui.Run(rootCtx, service); err != nil {
 			logger.Error("La interfaz gráfica finalizó con error", "error", err)
@@ -235,6 +241,11 @@ func main() {
 		runCLI(rootCtx, service, settings, logger)
 	case modeInteractiveCLI:
 
+	case modeUIWeb:
+		if err := webhttp.Run(rootCtx, service, webAddrFlag, logger); err != nil {
+			logger.Error("El servidor web finalizó con error", "error", err)
+			ok = false
+		}
 	}
 
 	if !shutdownService(service, logger) {

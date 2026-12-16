@@ -29,8 +29,11 @@ func (f *fakeService) StartRecording(context.Context, domain.UserKey) (string, e
 	return "", nil
 }
 func (f *fakeService) StopRecording(context.Context, domain.UserKey) error { return nil }
-func (f *fakeService) StartMonitoring(context.Context) error               { return nil }
-func (f *fakeService) Shutdown(context.Context) error                      { return nil }
+func (f *fakeService) GetLiveURL(context.Context, domain.UserKey) (string, error) {
+	return "https://live.douyin.com/test", nil
+}
+func (f *fakeService) StartMonitoring(context.Context) error { return nil }
+func (f *fakeService) Shutdown(context.Context) error        { return nil }
 func (f *fakeService) Subscribe(context.Context, int) (<-chan app.Event, func(), domain.GlobalStatus) {
 	ch := make(chan app.Event)
 	close(ch)
@@ -79,7 +82,7 @@ func TestUsersTab(t *testing.T) {
 	a := testApp()
 	tt := ui.NewTester(a.view, 1024, 600)
 
-	for _, want := range []string{"Gwen1", "Gwen2", "Gwen3", "GRABANDO", "Live", "offline", "CALIDAD", "sd1"} {
+	for _, want := range []string{"Gwen1", "Gwen2", "Gwen3", "GRABANDO", "Live", "offline", "CALIDAD", "sd1", "Ver directo"} {
 		if !tt.HasText(want) {
 			t.Errorf("users tab does not show %q; texts: %q", want, tt.Texts())
 		}

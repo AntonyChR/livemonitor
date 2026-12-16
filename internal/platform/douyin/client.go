@@ -69,8 +69,8 @@ func (c *douyinClient) GetLiveStatus(ctx context.Context, userID string) (platfo
 		return platform.LiveStatus{}, nil, err
 	}
 
-	if parsed.Status.State != domain.LiveStateLive{
-		return parsed.Status,nil, nil
+	if parsed.Status.State != domain.LiveStateLive {
+		return parsed.Status, nil, nil
 	}
 
 	liveURL, err := c.getLiveURLByRoomID(ctx, parsed.RoomID)
@@ -263,7 +263,7 @@ func ParseLiveStatus(body []byte, userID string) (parsedLiveStatus, error) {
 		}
 	}
 	offline := platform.LiveStatus{State: domain.LiveStateOffline}
-	return parsedLiveStatus{Status: offline}, nil 
+	return parsedLiveStatus{Status: offline}, nil
 }
 
 func (c *douyinClient) fetchLiveStatus(ctx context.Context, userID string) (parsedLiveStatus, error) {

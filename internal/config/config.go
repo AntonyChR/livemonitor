@@ -130,6 +130,6 @@ func CreateOutputPath(directory string, user domain.UserConfig, quality string) 
 	}
 	alias := SanitizeAlias(user.Alias)
 	timestamp := time.Now().Format("06-01-02-15-04")
-	filename := fmt.Sprintf("%s_%s_%s_%s_%s_%s.mp4", platform, alias,user.ID, timestamp, randomHex(2), quality)
+	filename := fmt.Sprintf("%s_%s_%s_%s_%s_%s.mp4", platform, alias, user.ID, timestamp, randomHex(2), quality)
 	return filepath.Join(directory, filename)
 }

@@ -15,7 +15,7 @@ const (
 	recordingColumnWidth float32 = 210
 	qualityColumnWidth   float32 = 170
 	autoColumnWidth      float32 = 90
-	actionsColumnWidth   float32 = 208
+	actionsColumnWidth   float32 = 316
 	controlWidth         float32 = 100
 )
 
@@ -356,6 +356,12 @@ func (a *App) actionCell(c *ui.Context, t *ui.Theme, user domain.UserStatus, sta
 	canStop := recording && !busy
 
 	ui.Row(c).Width(actionsColumnWidth).Gap(8).Children(func() {
+		watch := ui.Button(c.Key("watch"), "Ver directo").Width(controlWidth).Disabled(!live)
+		if !live {
+			watch.Background(t.Surface).TextColor(t.TextMuted).Border(1, t.Border)
+		}
+		watch.OnClick(func() { a.openLiveURL(user.Key()) })
+
 		record := ui.PrimaryButton(c.Key("record"), recordLabel).Width(controlWidth).
 			Disabled(!canRecord)
 		if !canRecord {

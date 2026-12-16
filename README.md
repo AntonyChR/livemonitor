@@ -26,7 +26,7 @@ El proyecto usa [MyGo](https://github.com/egoist/mygo) para la UI nativa. Las de
 ```bash
 make build
 ```
-El ejecutable resultante se genera en `bin/recorder`.
+`make build` compila el binario `cmd/recorder`, que embebe la interfaz web HTML/CSS/JS de `internal/http/webdist`. El ejecutable resultante se genera en `build/debug/monitor`.
 
 ### Compilación directa con `go`:
 ```bash
@@ -105,6 +105,14 @@ Para ejecutar sin interfaz, igual que el backend original:
 ./bin/recorder -mode cli -users ./users.toml
 ```
 
+Para ejecutar la interfaz web embebida:
+
+```bash
+./build/debug/monitor -mode ui-web -addr 127.0.0.1:8080 -users ./users.toml
+```
+
+El servidor sirve la interfaz web HTML/CSS/JS embebida y la API HTTP en `http://127.0.0.1:8080`.
+
 Si el inicio de una grabación falla, se reintenta automáticamente según el número de reintentos y los segundos entre intentos configurados (por defecto 3 reintentos cada 5 segundos).
 
 Al marcar «Minimizar al cerrar», cerrar la ventana oculta la aplicación en la bandeja del sistema; desde su menú se puede volver a abrir o cerrar definitivamente.
@@ -131,7 +139,8 @@ La ventana de la UI muestra:
 
 | Flag | Descripción | Valor por defecto |
 |---|---|---|
-| `-mode` | Modo de ejecución: `ui` o `cli` | `ui` |
+| `-mode` | Modo de ejecución: `ui`, `cli`, `cli-int` o `ui-web` | `cli` |
+| `-addr` | Dirección HTTP para el modo `ui-web` | `127.0.0.1:8080` |
 | `-interval` | Pausa en segundos tras cada ronda de consultas | `120` |
 | `-users` | Ruta al archivo de usuarios TOML | `~/users.toml` |
 | `-output` | Directorio de destino para las grabaciones | `~/solid/videos` |
