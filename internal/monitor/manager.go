@@ -452,3 +452,16 @@ func (m *Manager) UpdateRecordingState(key domain.UserKey, state domain.Recordin
 		mon.SetRecordingState(state, sessionID)
 	}
 }
+
+// RefreshUser asks the UserMonitor for a key to query the platform
+// immediately, for example after a recording ends and the live status may
+// have changed.
+func (m *Manager) RefreshUser(key domain.UserKey) {
+	m.mu.RLock()
+	mon := m.monitors[key]
+	m.mu.RUnlock()
+
+	if mon != nil {
+		mon.Refresh()
+	}
+}

@@ -392,6 +392,10 @@ func (s *Session) Run() error {
 	s.mu.RUnlock()
 
 	if started {
+		slog.Info("Procesando video",
+			"origen:", fragmentPath,
+			"final:", s.OutputPath,
+		)
 		if err := s.finalizeRecording(fragmentPath); err != nil {
 			slog.Error("No se pudo finalizar el MP4 con faststart",
 				"alias", s.User.Alias,

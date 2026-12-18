@@ -27,6 +27,7 @@ type UserMonitor struct {
 	callback    MonitorCallback
 	status      domain.UserStatus
 	cancel      context.CancelFunc
+	refresh     chan struct{}
 	done        chan struct{}
 	started     bool
 	stoppedOnce sync.Once
@@ -52,7 +53,8 @@ func NewUserMonitor(
 			AutoRecordEnabled: user.ShouldRecord,
 			RecordingState:    domain.RecordingStateIdle,
 		},
-		done: make(chan struct{}),
+		refresh: make(chan struct{}, 1),
+		done:    make(chan struct{}),
 	}
 }
 
@@ -98,6 +100,17 @@ func (m *UserMonitor) Status() domain.UserStatus {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.status
+}
+
+// Refresh asks the monitor loop to query the platform immediately.
+func (m *UserMonitor) Refresh() {
+	if m.refresh == nil {
+		return
+	}
+	select {
+	case m.refresh <- struct{}{}:
+	default:
+	}
 }
 
 // SetAutoRecord updates the auto-recording preference.
@@ -165,10 +178,6 @@ func (m *UserMonitor) PollOnce(ctx context.Context) {
 	user := m.user
 	prev := m.status
 	m.mu.RUnlock()
-
-	if prev.RecordingState == domain.RecordingStateRecording {
-		return
-	}
 
 	liveStatus, qualities, err := m.client.GetLiveStatus(ctx, user.ID)
 	now := time.Now()
@@ -240,6 +249,8 @@ func (m *UserMonitor) loop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-m.refresh:
+			m.PollOnce(ctx)
 		case <-ticker.C:
 			m.PollOnce(ctx)
 		}

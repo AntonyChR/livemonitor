@@ -63,10 +63,11 @@ func (c *douyinClient) ValidateUserID(userID string) error {
 	return nil
 }
 
+var statusOffline = platform.LiveStatus{State: domain.LiveStateOffline}
 func (c *douyinClient) GetLiveStatus(ctx context.Context, userID string) (platform.LiveStatus, []string, error) {
 	parsed, err := c.fetchLiveStatus(ctx, userID)
 	if err != nil {
-		return platform.LiveStatus{}, nil, err
+		return statusOffline, nil, err
 	}
 
 	if parsed.Status.State != domain.LiveStateLive {
@@ -75,15 +76,15 @@ func (c *douyinClient) GetLiveStatus(ctx context.Context, userID string) (platfo
 
 	liveURL, err := c.getLiveURLByRoomID(ctx, parsed.RoomID)
 	if err != nil {
-		return platform.LiveStatus{}, nil, err
+		return statusOffline, nil, err
 	}
 
 	if liveURL == "" {
-		return platform.LiveStatus{State: domain.LiveStateOffline}, nil, nil
+		return statusOffline, nil, nil
 	}
 	_, q, err := c.getQualities(ctx, liveURL)
 	if err != nil {
-		return platform.LiveStatus{}, nil, err
+		return statusOffline, nil, err
 	}
 	return parsed.Status, q, nil
 }

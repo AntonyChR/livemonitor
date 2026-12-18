@@ -274,6 +274,61 @@ func TestUserMonitor_TransitionsAndErrors(t *testing.T) {
 	_ = handler
 }
 
+func TestUserMonitor_PollsWhileRecording(t *testing.T) {
+	client := newMockPlatformClient()
+	client.statusMap["124"] = platform.LiveStatus{State: domain.LiveStateLive}
+	user := domain.UserConfig{Platform: "douyin", ID: "124", Alias: "Recording"}
+	mon := NewUserMonitor(user, client, time.Hour, nil)
+
+	mon.PollOnce(context.Background())
+	if mon.Status().LiveState != domain.LiveStateLive {
+		t.Fatalf("expected live, got %s", mon.Status().LiveState)
+	}
+	mon.SetRecordingState(domain.RecordingStateRecording, "session-1")
+
+	client.mu.Lock()
+	client.statusMap["124"] = platform.LiveStatus{State: domain.LiveStateOffline}
+	client.mu.Unlock()
+
+	mon.PollOnce(context.Background())
+	if mon.Status().LiveState != domain.LiveStateOffline {
+		t.Fatalf("expected offline while recording state is active, got %s", mon.Status().LiveState)
+	}
+}
+
+func TestUserMonitor_RefreshTriggersImmediatePoll(t *testing.T) {
+	client := newMockPlatformClient()
+	client.statusMap["125"] = platform.LiveStatus{State: domain.LiveStateLive}
+	user := domain.UserConfig{Platform: "douyin", ID: "125", Alias: "Refresh"}
+	mon := NewUserMonitor(user, client, time.Hour, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mon.Start(ctx)
+	defer mon.Stop()
+
+	deadline := time.Now().Add(time.Second)
+	for mon.Status().LiveState != domain.LiveStateLive {
+		if time.Now().After(deadline) {
+			t.Fatal("monitor did not perform its initial poll")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	client.mu.Lock()
+	client.statusMap["125"] = platform.LiveStatus{State: domain.LiveStateOffline}
+	client.mu.Unlock()
+
+	mon.Refresh()
+	deadline = time.Now().Add(time.Second)
+	for mon.Status().LiveState != domain.LiveStateOffline {
+		if time.Now().After(deadline) {
+			t.Fatalf("refresh did not update status; got %s", mon.Status().LiveState)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestMonitorManager_AutoRecordAndManualStart(t *testing.T) {
 	client := newMockPlatformClient()
 	dir := t.TempDir()

@@ -530,7 +530,9 @@ func (s *applicationService) OnRecordingStarted(info domain.RecordingSessionInfo
 }
 
 func (s *applicationService) OnRecordingStopping(info domain.RecordingSessionInfo) {
-	s.monitors.UpdateRecordingState(info.UserKey(), domain.RecordingStateStopping, info.SessionID)
+	key := info.UserKey()
+	s.monitors.UpdateRecordingState(key, domain.RecordingStateStopping, info.SessionID)
+	s.monitors.RefreshUser(key)
 
 	s.broker.Publish(RecordingStoppingEvent{
 		BaseEvent: BaseEvent{
@@ -544,6 +546,7 @@ func (s *applicationService) OnRecordingStopping(info domain.RecordingSessionInf
 func (s *applicationService) OnRecordingStopped(info domain.RecordingSessionInfo) {
 	key := info.UserKey()
 	s.monitors.UpdateRecordingState(key, domain.RecordingStateIdle, "")
+	s.monitors.RefreshUser(key)
 	s.monitors.HandleRecordingEnded(info)
 
 	s.broker.Publish(RecordingStoppedEvent{
@@ -556,7 +559,9 @@ func (s *applicationService) OnRecordingStopped(info domain.RecordingSessionInfo
 }
 
 func (s *applicationService) OnRecordingFailed(info domain.RecordingSessionInfo, reason string) {
-	s.monitors.UpdateRecordingState(info.UserKey(), domain.RecordingStateFailed, "")
+	key := info.UserKey()
+	s.monitors.UpdateRecordingState(key, domain.RecordingStateFailed, "")
+	s.monitors.RefreshUser(key)
 	s.monitors.HandleRecordingFailed(info)
 
 	s.broker.Publish(RecordingFailedEvent{
